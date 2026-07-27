@@ -4,36 +4,65 @@ import JSZip from "jszip";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-const GOLD = "C9A227";
-const GOLD_LIGHT = "E8D48A";
+// ---------- TEMAS VISUALES (como el "Elige un tema" de Gamma) ----------
+const THEME_PALETTES = {
+  dorado: {
+    accent: "C9A227", accentLight: "E8D48A",
+    themes: [
+      { bg: "FFFFFF", ink: "1A1A1A", muted: "6B7280", numTint: "F0EDE6", pillBg: "1B2430", pillText: "FFFFFF" },
+      { bg: "F7F3EA", ink: "1A1A1A", muted: "6B7280", numTint: "EFE7D2", pillBg: "1B2430", pillText: "FFFFFF" },
+      { bg: "1B2430", ink: "FFFFFF", muted: "C7CCD4", numTint: "24344A", pillBg: "C9A227", pillText: "1B2430" },
+    ],
+    coverBg: "1B2430",
+  },
+  editorial: {
+    accent: "1D4ED8", accentLight: "93C5FD",
+    themes: [
+      { bg: "FFFFFF", ink: "111827", muted: "6B7280", numTint: "EEF2FF", pillBg: "111827", pillText: "FFFFFF" },
+      { bg: "F1F5F9", ink: "111827", muted: "6B7280", numTint: "E2E8F0", pillBg: "111827", pillText: "FFFFFF" },
+      { bg: "0F172A", ink: "FFFFFF", muted: "CBD5E1", numTint: "1E293B", pillBg: "1D4ED8", pillText: "FFFFFF" },
+    ],
+    coverBg: "0F172A",
+  },
+  minimal: {
+    accent: "111111", accentLight: "9CA3AF",
+    themes: [
+      { bg: "FFFFFF", ink: "111111", muted: "6B7280", numTint: "F5F5F5", pillBg: "111111", pillText: "FFFFFF" },
+      { bg: "FAFAFA", ink: "111111", muted: "6B7280", numTint: "EFEFEF", pillBg: "111111", pillText: "FFFFFF" },
+      { bg: "FFFFFF", ink: "111111", muted: "6B7280", numTint: "F0F0F0", pillBg: "111111", pillText: "FFFFFF" },
+    ],
+    coverBg: "111111",
+  },
+  vibrante: {
+    accent: "E11D48", accentLight: "FDA4AF",
+    themes: [
+      { bg: "FFFFFF", ink: "1A1A1A", muted: "6B7280", numTint: "FFE4E6", pillBg: "1A1A1A", pillText: "FFFFFF" },
+      { bg: "FFF1F2", ink: "1A1A1A", muted: "6B7280", numTint: "FECDD3", pillBg: "1A1A1A", pillText: "FFFFFF" },
+      { bg: "1A1A1A", ink: "FFFFFF", muted: "D4D4D4", numTint: "2A2A2A", pillBg: "E11D48", pillText: "FFFFFF" },
+    ],
+    coverBg: "1A1A1A",
+  },
+};
 
-const THEMES = [
-  { bg: "FFFFFF", ink: "1A1A1A", muted: "6B7280", numTint: "F0EDE6", pillBg: "1B2430", pillText: "FFFFFF", accent: GOLD },
-  { bg: "F7F3EA", ink: "1A1A1A", muted: "6B7280", numTint: "EFE7D2", pillBg: "1B2430", pillText: "FFFFFF", accent: GOLD },
-  { bg: "1B2430", ink: "FFFFFF", muted: "C7CCD4", numTint: "24344A", pillBg: GOLD, pillText: "1B2430", accent: GOLD_LIGHT },
-];
+// ---------- MODELOS DE IMAGEN GRATIS (Pollinations) ----------
+const IMAGE_MODELS = {
+  flux: "flux",
+  realista: "flux-realism",
+  rapido: "turbo",
+  anime: "flux-anime",
+};
 
 const TRANSITION_SETS = {
   suave: ["fade", "dissolve", "pull", "cut"],
   dinamico: ["push", "wipe", "wheel", "blinds", "checker", "cover", "comb"],
-  variado: [
-    "fade", "push", "wipe", "cover", "pull", "circle", "dissolve",
-    "newsflash", "wheel", "blinds", "checker", "comb", "plus", "wedge",
-    "strips", "diamond", "split",
-  ],
-  aleatorio: [
-    "fade", "push", "wipe", "cover", "pull", "circle", "dissolve",
-    "newsflash", "wheel", "blinds", "checker", "comb", "plus", "wedge",
-    "strips", "diamond", "split", "cut",
-  ],
+  variado: ["fade", "push", "wipe", "cover", "pull", "circle", "dissolve", "newsflash", "wheel", "blinds", "checker", "comb", "plus", "wedge", "strips", "diamond", "split"],
+  aleatorio: ["fade", "push", "wipe", "cover", "pull", "circle", "dissolve", "newsflash", "wheel", "blinds", "checker", "comb", "plus", "wedge", "strips", "diamond", "split", "cut"],
 };
 
 async function generateOutline(topic, count) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) {
-    throw new Error(
-      "Falta configurar GEMINI_API_KEY en las variables de entorno del proyecto."
-    );
+    throw new Error("Falta configurar GEMINI_API_KEY en las variables de entorno del proyecto.");
   }
 
   const prompt = `Eres un experto diseñador de presentaciones. Crea el contenido para una presentación de PowerPoint sobre: "${topic}".
@@ -78,10 +107,7 @@ Reglas:
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.9,
-              responseMimeType: "application/json",
-            },
+            generationConfig: { temperature: 0.9, responseMimeType: "application/json" },
           }),
         }
       );
@@ -89,15 +115,11 @@ Reglas:
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
         if ((res.status === 503 || res.status === 429) && attempt < maxRetries) {
-          lastError = new Error(
-            `La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(0, 200)}`
-          );
+          lastError = new Error(`La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(0, 200)}`);
           await new Promise((r) => setTimeout(r, attempt * 1500));
           continue;
         }
-        throw new Error(
-          `La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(0, 200)}`
-        );
+        throw new Error(`La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(0, 200)}`);
       }
 
       const data = await res.json();
@@ -147,11 +169,18 @@ async function fetchAsBase64(url, ms, headers = {}) {
   }
 }
 
-async function aiImage(prompt, seed) {
+async function aiImage(prompt, seed, modelName) {
   const build = (s) =>
-    `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1280&height=960&nologo=true&model=flux&seed=${s}&enhance=true`;
+    `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1280&height=960&nologo=true&model=${modelName}&seed=${s}&enhance=true`;
   let img = await fetchAsBase64(build(seed), 25000);
   if (!img) img = await fetchAsBase64(build(seed + 1000), 25000);
+  // Si el modelo elegido falla del todo, respaldo con "flux" (el más confiable)
+  if (!img && modelName !== "flux") {
+    img = await fetchAsBase64(
+      `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1280&height=960&nologo=true&model=flux&seed=${seed + 2000}&enhance=true`,
+      25000
+    );
+  }
   return img;
 }
 
@@ -200,7 +229,7 @@ async function commonsSearch(term) {
   }
 }
 
-async function getOneImage(entity, aiPrompt, mode, seed) {
+async function getOneImage(entity, aiPrompt, mode, seed, modelName) {
   if (entity) {
     const wiki = await wikipediaPageImage(entity);
     if (wiki) return wiki;
@@ -208,85 +237,80 @@ async function getOneImage(entity, aiPrompt, mode, seed) {
     if (commons) return commons;
   }
   if (mode === "search") return null;
-  return aiImage(aiPrompt, seed);
+  return aiImage(aiPrompt, seed, modelName);
 }
 
-async function getSlideImages(entity1, entity2, aiPrompt, mode, seed) {
+async function getSlideImages(entity1, entity2, aiPrompt, mode, seed, modelName) {
   const [imgA, imgB] = await Promise.all([
-    getOneImage(entity1, aiPrompt, mode, seed),
-    getOneImage(entity2, aiPrompt + ", alternate angle", mode, seed + 500),
+    getOneImage(entity1, aiPrompt, mode, seed, modelName),
+    getOneImage(entity2, aiPrompt + ", alternate angle", mode, seed + 500, modelName),
   ]);
   if (imgA && imgB && imgA === imgB) return [imgA, null];
   return [imgA, imgB];
 }
 
-// Simula una barra de acento con efecto degradado apilando rectángulos
-// de opacidad decreciente (los degradados reales de pptxgenjs son poco fiables).
 function addGradientBar(slide, x, y, w, h, color) {
   const steps = 4;
   for (let k = 0; k < steps; k++) {
     slide.addShape("rect", {
       x: x + (w / steps) * k, y, w: w / steps, h,
-      fill: { color, transparency: k * 20 },
-      line: { type: "none" },
+      fill: { color, transparency: k * 20 }, line: { type: "none" },
     });
   }
 }
 
-// Simula un degradado oscuro tipo "cine" en la base de una foto, para poner
-// una leyenda legible encima sin tapar la imagen.
 function addCaptionGradient(slide, x, y, w, h, caption, accent) {
   const bandH = h * 0.28;
   const steps = 5;
   for (let k = 0; k < steps; k++) {
     slide.addShape("rect", {
       x, y: y + h - bandH + (bandH / steps) * k, w, h: bandH / steps,
-      fill: { color: "000000", transparency: 85 - k * 14 },
-      line: { type: "none" },
+      fill: { color: "000000", transparency: 85 - k * 14 }, line: { type: "none" },
     });
   }
   if (caption) {
-    slide.addShape("rect", {
-      x: x + 0.15, y: y + h - 0.5, w: 0.3, h: 0.03,
-      fill: { color: accent }, line: { type: "none" },
-    });
+    slide.addShape("rect", { x: x + 0.15, y: y + h - 0.5, w: 0.3, h: 0.03, fill: { color: accent }, line: { type: "none" } });
     slide.addText(caption, {
       x: x + 0.15, y: y + h - 0.45, w: w - 0.3, h: 0.35,
-      fontFace: "Trebuchet MS", fontSize: 12, bold: true, color: "FFFFFF",
-      align: "left", valign: "middle",
+      fontFace: "Trebuchet MS", fontSize: 12, bold: true, color: "FFFFFF", align: "left", valign: "middle",
     });
   }
 }
 
-async function buildPptx(outline, imageMode) {
+// Insignias/formas geométricas decorativas junto al título (triángulo + círculo + barra)
+function addTitleBadge(slide, x, y, accent) {
+  slide.addShape("ellipse", { x: x - 0.02, y: y + 0.34, w: 0.16, h: 0.16, fill: { color: accent }, line: { type: "none" } });
+  slide.addShape("rect", { x: x - 0.02, y: y + 0.03, w: 0.06, h: 0.28, fill: { color: accent, transparency: 30 }, line: { type: "none" } });
+}
+
+async function buildPptx(outline, imageMode, paletteKey, modelName) {
+  const palette = THEME_PALETTES[paletteKey] || THEME_PALETTES.dorado;
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
 
-  // ---------- PORTADA ----------
-  const coverImg = await getOneImage(outline.coverEntity, `${outline.title}, cinematic photo`, imageMode, 1);
+  const coverImg = await getOneImage(outline.coverEntity, `${outline.title}, cinematic photo`, imageMode, 1, modelName);
 
   const cover = pres.addSlide();
-  cover.background = { color: "1B2430" };
+  cover.background = { color: palette.coverBg };
 
   if (coverImg) {
     cover.addImage({ data: coverImg, x: 0, y: 0, w: 13.33, h: 7.5, sizing: { type: "cover", w: 13.33, h: 7.5 } });
-    cover.addShape("rect", { x: 0, y: 0, w: 13.33, h: 7.5, fill: { color: "1B2430", transparency: 35 }, line: { type: "none" } });
+    cover.addShape("rect", { x: 0, y: 0, w: 13.33, h: 7.5, fill: { color: palette.coverBg, transparency: 35 }, line: { type: "none" } });
     cover.addShape("rect", { x: 0, y: 3.7, w: 13.33, h: 3.8, fill: { color: "000000", transparency: 55 }, line: { type: "none" } });
   }
 
-  // Glow (brillo) detrás de la franja diagonal dorada
-  cover.addShape("rect", {
-    x: -1.2, y: 5.4, w: 15.7, h: 0.5,
-    fill: { color: GOLD, transparency: 82 }, line: { type: "none" }, rotate: -4,
-  });
-  cover.addShape("rect", { x: -1, y: 5.6, w: 15.3, h: 0.06, fill: { color: GOLD }, rotate: -4 });
-  cover.addShape("rect", { x: -1, y: 5.85, w: 15.3, h: 0.02, fill: { color: GOLD_LIGHT }, rotate: -4 });
+  // Formas geométricas decorativas de portada
+  cover.addShape("ellipse", { x: 11.6, y: -1.4, w: 3.4, h: 3.4, fill: { color: palette.accent, transparency: 82 }, line: { type: "none" } });
+  cover.addShape("rect", { x: -1.2, y: 5.4, w: 15.7, h: 0.5, fill: { color: palette.accent, transparency: 82 }, line: { type: "none" }, rotate: -4 });
+  cover.addShape("rect", { x: -1, y: 5.6, w: 15.3, h: 0.06, fill: { color: palette.accent }, rotate: -4 });
+  cover.addShape("rect", { x: -1, y: 5.85, w: 15.3, h: 0.02, fill: { color: palette.accentLight }, rotate: -4 });
+  cover.addShape("triangle", { x: 12.5, y: 6.0, w: 0.6, h: 0.6, fill: { color: palette.accent, transparency: 60 }, line: { type: "none" }, rotate: 20 });
 
-  addGradientBar(cover, 0.8, 1.75, 0.9, 0.06, GOLD);
+  addGradientBar(cover, 0.8, 1.75, 0.9, 0.06, palette.accent);
 
   cover.addText("PRESENTACIÓN", {
     x: 0.8, y: 2.0, w: 8, h: 0.4,
-    fontFace: "Trebuchet MS", fontSize: 13, color: GOLD, charSpacing: 3, bold: true,
+    fontFace: "Trebuchet MS", fontSize: 13, color: palette.accent, charSpacing: 3, bold: true,
   });
   cover.addText(outline.title || "Presentación", {
     x: 0.8, y: 2.4, w: 11.7, h: 1.6,
@@ -302,37 +326,33 @@ async function buildPptx(outline, imageMode) {
 
   const slideImages = await Promise.all(
     outline.slides.map((s, i) =>
-      getSlideImages(s.imageEntity, s.imageEntity2, s.imagePrompt || s.title || outline.title, imageMode, (i + 1) * 10)
+      getSlideImages(s.imageEntity, s.imageEntity2, s.imagePrompt || s.title || outline.title, imageMode, (i + 1) * 10, modelName)
     )
   );
 
   for (let i = 0; i < outline.slides.length; i++) {
     const s = outline.slides[i];
-    const theme = THEMES[i % THEMES.length];
+    const theme = palette.themes[i % palette.themes.length];
     const slide = pres.addSlide();
     slide.background = { color: theme.bg };
 
     slide.addText(String(i + 1).padStart(2, "0"), {
       x: -0.3, y: -0.6, w: 4, h: 2.2,
       fontFace: "Impact", fontSize: 130, bold: true, color: theme.numTint, align: "left",
-      shadow: { type: "outer", color: theme.accent, opacity: 0.25, blur: 20, offset: 0, angle: 0 },
     });
 
     const imageOnRight = i % 2 === 0;
     const textX = imageOnRight ? 0.7 : 6.9;
     const imgX = imageOnRight ? 7.1 : 0.7;
 
-    slide.addShape("rect", {
-      x: textX - 0.25, y: 0.62, w: 0.06, h: 0.62,
-      fill: { color: theme.accent }, line: { type: "none" },
-    });
+    addTitleBadge(slide, textX - 0.28, 0.55, palette.accent);
 
     slide.addText(s.title || `Diapositiva ${i + 1}`, {
       x: textX, y: 0.55, w: 5.6, h: 0.9,
       fontFace: "Georgia", fontSize: 25, bold: true, color: theme.ink,
     });
 
-    addGradientBar(slide, textX, 1.5, 2.0, 0.03, theme.accent);
+    addGradientBar(slide, textX, 1.5, 2.0, 0.03, palette.accent);
 
     const bulletRuns = [];
     const rawBullets = s.bullets || [];
@@ -342,23 +362,16 @@ async function buildPptx(outline, imageMode) {
       const rest = isObj ? b.rest : String(b).split(" ").slice(3).join(" ");
       bulletRuns.push({
         text: lead,
-        options: {
-          bullet: { code: "25CF", color: theme.accent },
-          bold: true, color: theme.ink, fontFace: "Calibri", breakLine: false,
-        },
+        options: { bullet: { code: "25CF", color: palette.accent }, bold: true, color: theme.ink, fontFace: "Calibri", breakLine: false },
       });
       bulletRuns.push({
         text: rest ? ` ${rest}` : "",
-        options: {
-          italic: true, color: theme.muted, fontFace: "Calibri",
-          breakLine: bi < rawBullets.length - 1, paraSpaceAfter: 10,
-        },
+        options: { italic: true, color: theme.muted, fontFace: "Calibri", breakLine: bi < rawBullets.length - 1, paraSpaceAfter: 10 },
       });
     });
 
     slide.addText(bulletRuns, {
-      x: textX, y: 1.85, w: 5.6, h: 4.6,
-      fontSize: 15, lineSpacingMultiple: 1.35, valign: "top",
+      x: textX, y: 1.85, w: 5.6, h: 4.6, fontSize: 15, lineSpacingMultiple: 1.35, valign: "top",
     });
 
     const [mainImg, smallImg] = slideImages[i];
@@ -367,51 +380,36 @@ async function buildPptx(outline, imageMode) {
     const thumbY = 6.6 - thumbH + 0.55;
 
     if (mainImg) {
-      slide.addShape("rect", {
-        x: imgX - 0.08, y: 0.52, w: 5.66, h: 6.16,
-        fill: { color: "1B2430" }, line: { type: "none" },
-      });
+      slide.addShape("rect", { x: imgX - 0.08, y: 0.52, w: 5.66, h: 6.16, fill: { color: palette.coverBg }, line: { type: "none" } });
       slide.addImage({
-        data: mainImg, x: imgX, y: 0.6, w: 5.5, h: 6.0,
-        sizing: { type: "cover", w: 5.5, h: 6.0 },
+        data: mainImg, x: imgX, y: 0.6, w: 5.5, h: 6.0, sizing: { type: "cover", w: 5.5, h: 6.0 },
         shadow: { type: "outer", color: "000000", opacity: 0.4, blur: 14, offset: 5, angle: 90 },
       });
-      addCaptionGradient(slide, imgX, 0.6, 5.5, 6.0, s.imageCaption || s.imageEntity, theme.accent);
-      slide.addShape("rect", {
-        x: imgX, y: 0.6, w: 5.5, h: 6.0,
-        fill: { type: "none" }, line: { color: theme.accent, width: 2.5 },
-      });
+      addCaptionGradient(slide, imgX, 0.6, 5.5, 6.0, s.imageCaption || s.imageEntity, palette.accent);
+      slide.addShape("rect", { x: imgX, y: 0.6, w: 5.5, h: 6.0, fill: { type: "none" }, line: { color: palette.accent, width: 2.5 } });
+      // Marca geométrica en la esquina (triángulo pequeño)
+      slide.addShape("triangle", { x: imgX + 5.5 - 0.45, y: 0.6, w: 0.45, h: 0.45, fill: { color: palette.accent }, line: { type: "none" }, rotate: 180 });
     } else {
-      slide.addShape("rect", {
-        x: imgX, y: 0.6, w: 5.5, h: 6.0,
-        fill: { color: "1B2430" }, line: { color: theme.accent, width: 2 },
-      });
+      slide.addShape("rect", { x: imgX, y: 0.6, w: 5.5, h: 6.0, fill: { color: palette.coverBg }, line: { color: palette.accent, width: 2 } });
       slide.addText((s.title || outline.title || "?").charAt(0).toUpperCase(), {
         x: imgX, y: 2.6, w: 5.5, h: 2.0,
-        fontFace: "Georgia", fontSize: 90, bold: true, color: theme.accent, align: "center", valign: "middle",
+        fontFace: "Georgia", fontSize: 90, bold: true, color: palette.accent, align: "center", valign: "middle",
       });
     }
 
     if (smallImg) {
       slide.addShape("rect", {
         x: thumbX - 0.06, y: thumbY - 0.06, w: thumbW + 0.12, h: thumbH + 0.12,
-        fill: { color: theme.bg === "1B2430" ? "1B2430" : "FFFFFF" }, line: { type: "none" },
+        fill: { color: theme.bg === palette.coverBg ? palette.coverBg : "FFFFFF" }, line: { type: "none" },
         shadow: { type: "outer", color: "000000", opacity: 0.45, blur: 10, offset: 3, angle: 90 },
       });
-      slide.addImage({
-        data: smallImg, x: thumbX, y: thumbY, w: thumbW, h: thumbH,
-        sizing: { type: "cover", w: thumbW, h: thumbH },
-      });
-      slide.addShape("rect", {
-        x: thumbX, y: thumbY, w: thumbW, h: thumbH,
-        fill: { type: "none" }, line: { color: theme.accent, width: 2 },
-      });
+      slide.addImage({ data: smallImg, x: thumbX, y: thumbY, w: thumbW, h: thumbH, sizing: { type: "cover", w: thumbW, h: thumbH } });
+      slide.addShape("rect", { x: thumbX, y: thumbY, w: thumbW, h: thumbH, fill: { type: "none" }, line: { color: palette.accent, width: 2 } });
     }
 
-    // Glow detrás de la píldora de número de página
     slide.addShape("roundRect", {
       x: 12.0, y: 6.85, w: 1.05, h: 0.55, rectRadius: 0.25,
-      fill: { color: theme.accent, transparency: 80 }, line: { type: "none" },
+      fill: { color: palette.accent, transparency: 80 }, line: { type: "none" },
     });
     slide.addShape("roundRect", {
       x: 12.15, y: 6.95, w: 0.75, h: 0.35, rectRadius: 0.18,
@@ -485,7 +483,7 @@ async function addTransitions(buffer, style) {
 
 export async function POST(req) {
   try {
-    const { topic, count, imageMode, transitionStyle } = await req.json();
+    const { topic, count, imageMode, transitionStyle, theme, imageModel } = await req.json();
 
     if (!topic || typeof topic !== "string" || !topic.trim()) {
       return Response.json({ error: "Falta el tema de la presentación." }, { status: 400 });
@@ -493,9 +491,11 @@ export async function POST(req) {
     const n = Math.min(10, Math.max(3, Number(count) || 6));
     const mode = imageMode === "search" ? "search" : "ai";
     const style = TRANSITION_SETS[transitionStyle] ? transitionStyle : "variado";
+    const paletteKey = THEME_PALETTES[theme] ? theme : "dorado";
+    const modelName = IMAGE_MODELS[imageModel] || IMAGE_MODELS.flux;
 
     const outline = await generateOutline(topic.trim(), n);
-    const rawBuffer = await buildPptx(outline, mode);
+    const rawBuffer = await buildPptx(outline, mode, paletteKey, modelName);
     const finalBuffer = await addTransitions(rawBuffer, style);
 
     return new Response(finalBuffer, {
