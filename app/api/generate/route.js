@@ -8,7 +8,9 @@ const PALETTE = {
   navy: "1B2430",
   ink: "1A1A1A",
   paper: "FFFFFF",
+  cream: "F7F3EA",
   gold: "C9A227",
+  goldLight: "E8D48A",
   muted: "6B7280",
 };
 
@@ -32,7 +34,8 @@ Responde SOLO con un JSON válido, sin texto adicional, con esta forma exacta:
     {
       "title": "Título de la diapositiva (corto)",
       "bullets": ["punto 1 breve", "punto 2 breve", "punto 3 breve"],
-      "imagePrompt": "descripción visual en inglés, concreta, para buscar o generar una imagen relacionada"
+      "imagePrompt": "descripción visual en inglés, concreta, para buscar o generar una imagen relacionada",
+      "imageSearchTerm": "2-4 palabras clave en inglés, muy específicas, para buscar una foto real (nombres propios, lugares, eventos)"
     }
   ]
 }
@@ -40,7 +43,8 @@ Responde SOLO con un JSON válido, sin texto adicional, con esta forma exacta:
 Reglas:
 - Cada "bullets" debe tener entre 3 y 5 puntos, cada uno de máximo 12 palabras.
 - "imagePrompt" siempre en inglés, describiendo una escena o imagen real, no un texto ni un diagrama.
-- No repitas el mismo imagePrompt entre diapositivas.
+- "imageSearchTerm" debe ser un término de búsqueda corto y muy específico (ej. nombres de personas, equipos, lugares reales) para encontrar una foto real relacionada.
+- No repitas el mismo imagePrompt ni el mismo imageSearchTerm entre diapositivas.
 - El array "slides" debe tener exactamente ${count} elementos.`;
 
   const maxRetries = 3;
@@ -65,7 +69,6 @@ Reglas:
 
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
-        // Si el modelo está sobrecargado (503) o hay rate limit (429), reintenta con backoff
         if ((res.status === 503 || res.status === 429) && attempt < maxRetries) {
           lastError = new Error(
             `La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(
@@ -110,57 +113,108 @@ Reglas:
   throw lastError;
 }
 
-async function fetchAsBase64(url) {
-  const res = await fetch(url);
-  if (!res.ok) return null;
-  const buf = Buffer.from(await res.arrayBuffer());
-  const contentType = res.headers.get("content-type") || "image/jpeg";
-  return `data:${contentType};base64,${buf.toString("base64")}`;
+function fetchWithTimeout(url, options = {}, ms = 15000) {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), ms);
+  return fetch(url, { ...options, signal: controller.signal }).finally(() =>
+    clearTimeout(id)
+  );
+}
+
+async function fetchAsBase64(url, ms) {
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      { headers: { "User-Agent": "Mozilla/5.0 (compatible; SlideBot/1.0)" } },
+      ms
+    );
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 500) return null; // respuesta vacía o de error disfrazada de imagen
+    const contentType = res.headers.get("content-type") || "image/jpeg";
+    return `data:${contentType};base64,${buf.toString("base64")}`;
+  } catch {
+    return null;
+  }
 }
 
 async function aiImage(prompt, seed) {
   const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
     prompt
   )}?width=1280&height=960&nologo=true&seed=${seed}`;
-  return fetchAsBase64(url);
+  // Dos intentos: si el primero falla o tarda demasiado, probamos con otra seed.
+  let img = await fetchAsBase64(url, 18000);
+  if (!img) {
+    const retryUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+      prompt
+    )}?width=1280&height=960&nologo=true&seed=${seed + 1000}`;
+    img = await fetchAsBase64(retryUrl, 18000);
+  }
+  return img;
 }
 
-async function searchImage(prompt) {
+async function searchImage(term) {
   try {
     const searchUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-      "filetype:bitmap " + prompt
-    )}&gsrnamespace=6&gsrlimit=1&prop=imageinfo&iiprop=url&iiurlwidth=1280&format=json&origin=*`;
-    const res = await fetch(searchUrl);
+      "filetype:bitmap " + term
+    )}&gsrnamespace=6&gsrlimit=3&prop=imageinfo&iiprop=url&iiurlwidth=1280&format=json&origin=*`;
+    const res = await fetchWithTimeout(searchUrl, {}, 10000);
     if (!res.ok) return null;
     const data = await res.json();
     const pages = data?.query?.pages;
     if (!pages) return null;
-    const first = Object.values(pages)[0];
-    const imgUrl = first?.imageinfo?.[0]?.thumburl || first?.imageinfo?.[0]?.url;
-    if (!imgUrl) return null;
-    return fetchAsBase64(imgUrl);
+    const candidates = Object.values(pages);
+    for (const p of candidates) {
+      const imgUrl = p?.imageinfo?.[0]?.thumburl || p?.imageinfo?.[0]?.url;
+      if (!imgUrl) continue;
+      const b64 = await fetchAsBase64(imgUrl, 12000);
+      if (b64) return b64;
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-async function getImage(prompt, mode, seed) {
-  if (mode === "search") {
-    const found = await searchImage(prompt);
-    if (found) return found;
-  }
-  return aiImage(prompt, seed);
+// Siempre prioriza una foto real (se ve mucho mejor que la IA generativa gratuita).
+// Si no encuentra nada real, recién ahí genera con IA. El modo "search" solo
+// desactiva del todo el respaldo de IA.
+async function getImage(searchTerm, aiPrompt, mode, seed) {
+  const real = await searchImage(searchTerm || aiPrompt);
+  if (real) return real;
+  if (mode === "search") return null;
+  return aiImage(aiPrompt, seed);
 }
 
 async function buildPptx(outline, imageMode) {
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
 
+  // ---------- PORTADA ----------
   const cover = pres.addSlide();
   cover.background = { color: PALETTE.navy };
+
+  cover.addShape("rect", {
+    x: -1, y: 5.6, w: 15.3, h: 0.06, fill: { color: PALETTE.gold }, rotate: -4,
+  });
+  cover.addShape("rect", {
+    x: -1, y: 5.85, w: 15.3, h: 0.02, fill: { color: PALETTE.goldLight }, rotate: -4,
+  });
+  cover.addShape("ellipse", {
+    x: 11.6, y: -1.2, w: 3.2, h: 3.2, fill: { color: "24344A" }, line: { type: "none" },
+  });
+  cover.addShape("ellipse", {
+    x: 12.6, y: -0.4, w: 1.6, h: 1.6, fill: { color: PALETTE.gold }, line: { type: "none" }, fill_opacity: 15,
+  });
+
+  cover.addText("PRESENTACIÓN", {
+    x: 0.8, y: 2.15, w: 8, h: 0.4,
+    fontFace: "Arial", fontSize: 13, color: PALETTE.gold,
+    charSpacing: 3, bold: true,
+  });
   cover.addText(outline.title || "Presentación", {
     x: 0.8,
-    y: 2.7,
+    y: 2.55,
     w: 11.7,
     h: 1.6,
     fontFace: "Georgia",
@@ -172,12 +226,12 @@ async function buildPptx(outline, imageMode) {
   if (outline.subtitle) {
     cover.addText(outline.subtitle, {
       x: 0.8,
-      y: 4.05,
+      y: 4.0,
       w: 11.7,
       h: 0.8,
       fontFace: "Arial",
       fontSize: 18,
-      color: PALETTE.gold,
+      color: "C9C9C9",
       align: "left",
     });
   }
@@ -185,45 +239,59 @@ async function buildPptx(outline, imageMode) {
   // Descarga TODAS las imágenes en paralelo antes de armar las diapositivas
   const images = await Promise.all(
     outline.slides.map((s, i) =>
-      getImage(s.imagePrompt || s.title || outline.title, imageMode, i + 1).catch(() => null)
+      getImage(s.imageSearchTerm, s.imagePrompt || s.title || outline.title, imageMode, i + 1)
     )
   );
 
   for (let i = 0; i < outline.slides.length; i++) {
     const s = outline.slides[i];
     const slide = pres.addSlide();
-    slide.background = { color: PALETTE.paper };
+    slide.background = { color: i % 2 === 0 ? PALETTE.paper : PALETTE.cream };
 
     const imageOnRight = i % 2 === 0;
     const textX = imageOnRight ? 0.7 : 6.9;
     const imgX = imageOnRight ? 7.1 : 0.7;
 
+    slide.addShape("rect", {
+      x: textX - 0.25, y: 0.62, w: 0.06, h: 0.62,
+      fill: { color: PALETTE.gold }, line: { type: "none" },
+    });
+
     slide.addText(s.title || `Diapositiva ${i + 1}`, {
       x: textX,
-      y: 0.6,
+      y: 0.55,
       w: 5.6,
-      h: 1.0,
+      h: 0.9,
       fontFace: "Georgia",
-      fontSize: 26,
+      fontSize: 25,
       bold: true,
       color: PALETTE.ink,
     });
 
+    slide.addShape("rect", {
+      x: textX, y: 1.5, w: 2.0, h: 0.02,
+      fill: { color: PALETTE.gold }, line: { type: "none" },
+    });
+
     const bullets = (s.bullets || []).map((b) => ({
       text: b,
-      options: { bullet: { code: "2022" }, breakLine: true },
+      options: {
+        bullet: { code: "25CF", color: PALETTE.gold },
+        breakLine: true,
+        paraSpaceAfter: 10,
+      },
     }));
     if (bullets.length) bullets[bullets.length - 1].options.breakLine = false;
 
     slide.addText(bullets, {
       x: textX,
-      y: 1.8,
+      y: 1.85,
       w: 5.6,
-      h: 4.8,
+      h: 4.6,
       fontFace: "Arial",
       fontSize: 15,
       color: PALETTE.muted,
-      lineSpacingMultiple: 1.3,
+      lineSpacingMultiple: 1.35,
       valign: "top",
     });
 
@@ -246,17 +314,37 @@ async function buildPptx(outline, imageMode) {
           angle: 90,
         },
       });
+      slide.addShape("rect", {
+        x: imgX, y: 0.6, w: 5.5, h: 6.0,
+        fill: { type: "none" },
+        line: { color: PALETTE.gold, width: 2 },
+      });
+    } else {
+      slide.addShape("rect", {
+        x: imgX, y: 0.6, w: 5.5, h: 6.0,
+        fill: { color: PALETTE.navy }, line: { color: PALETTE.gold, width: 2 },
+      });
+      slide.addText((s.title || outline.title || "?").charAt(0).toUpperCase(), {
+        x: imgX, y: 2.6, w: 5.5, h: 2.0,
+        fontFace: "Georgia", fontSize: 90, bold: true,
+        color: PALETTE.gold, align: "center", valign: "middle",
+      });
     }
 
+    slide.addShape("roundRect", {
+      x: 12.15, y: 6.95, w: 0.75, h: 0.35, rectRadius: 0.18,
+      fill: { color: PALETTE.navy }, line: { type: "none" },
+    });
     slide.addText(`${i + 1} / ${outline.slides.length}`, {
-      x: 12.4,
-      y: 7.05,
-      w: 0.8,
+      x: 12.15,
+      y: 6.95,
+      w: 0.75,
       h: 0.35,
       fontFace: "Arial",
       fontSize: 10,
-      color: PALETTE.muted,
-      align: "right",
+      color: PALETTE.paper,
+      align: "center",
+      valign: "middle",
     });
   }
 
@@ -316,5 +404,4 @@ export async function POST(req) {
       { status: 500 }
     );
   }
-        }
-      
+}
