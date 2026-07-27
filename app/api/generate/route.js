@@ -6,6 +6,7 @@ export const maxDuration = 60;
 
 const PALETTE = {
   navy: "1B2430",
+  navy2: "24344A",
   ink: "1A1A1A",
   paper: "FFFFFF",
   cream: "F7F3EA",
@@ -13,6 +14,8 @@ const PALETTE = {
   goldLight: "E8D48A",
   muted: "6B7280",
 };
+
+const TRANSITIONS = ["fade", "push", "wipe", "cover"];
 
 async function generateOutline(topic, count) {
   const key = process.env.GEMINI_API_KEY;
@@ -34,8 +37,8 @@ Responde SOLO con un JSON válido, sin texto adicional, con esta forma exacta:
     {
       "title": "Título de la diapositiva (corto)",
       "bullets": ["punto 1 breve", "punto 2 breve", "punto 3 breve"],
-      "imagePrompt": "descripción visual en inglés, concreta, para buscar o generar una imagen relacionada",
-      "imageSearchTerm": "2-4 palabras clave en inglés, muy específicas, para buscar una foto real (nombres propios, lugares, eventos)"
+      "imagePrompt": "descripción visual en inglés, concreta y realista, para generar una imagen fotorrealista relacionada",
+      "imageEntity": "el nombre de UNA sola entidad conocida en inglés relacionada con esta diapositiva: una persona, un equipo, una selección, un estadio o un país. NO una frase ni una oración, solo el nombre propio (ej: 'Lionel Messi', 'Argentina national football team', 'Lusail Stadium')"
     }
   ]
 }
@@ -43,8 +46,8 @@ Responde SOLO con un JSON válido, sin texto adicional, con esta forma exacta:
 Reglas:
 - Cada "bullets" debe tener entre 3 y 5 puntos, cada uno de máximo 12 palabras.
 - "imagePrompt" siempre en inglés, describiendo una escena o imagen real, no un texto ni un diagrama.
-- "imageSearchTerm" debe ser un término de búsqueda corto y muy específico (ej. nombres de personas, equipos, lugares reales) para encontrar una foto real relacionada.
-- No repitas el mismo imagePrompt ni el mismo imageSearchTerm entre diapositivas.
+- "imageEntity" debe ser SOLO un nombre propio conocido, nunca una frase descriptiva.
+- No repitas el mismo imagePrompt ni la misma imageEntity entre diapositivas si es posible.
 - El array "slides" debe tener exactamente ${count} elementos.`;
 
   const maxRetries = 3;
@@ -121,16 +124,15 @@ function fetchWithTimeout(url, options = {}, ms = 15000) {
   );
 }
 
-async function fetchAsBase64(url, ms) {
+const WIKI_UA =
+  "SlideDeckBot/1.0 (presentaciones automaticas; contacto: no-reply@vercel.app)";
+
+async function fetchAsBase64(url, ms, headers = {}) {
   try {
-    const res = await fetchWithTimeout(
-      url,
-      { headers: { "User-Agent": "Mozilla/5.0 (compatible; SlideBot/1.0)" } },
-      ms
-    );
+    const res = await fetchWithTimeout(url, { headers }, ms);
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length < 500) return null; // respuesta vacía o de error disfrazada de imagen
+    if (buf.length < 800) return null;
     const contentType = res.headers.get("content-type") || "image/jpeg";
     return `data:${contentType};base64,${buf.toString("base64")}`;
   } catch {
@@ -138,36 +140,76 @@ async function fetchAsBase64(url, ms) {
   }
 }
 
+// Imagen fotorrealista de alta calidad usando el modelo "flux" de Pollinations
+// (mucho mejor que el modelo por defecto "turbo").
 async function aiImage(prompt, seed) {
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-    prompt
-  )}?width=1280&height=960&nologo=true&seed=${seed}`;
-  // Dos intentos: si el primero falla o tarda demasiado, probamos con otra seed.
-  let img = await fetchAsBase64(url, 18000);
-  if (!img) {
-    const retryUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+  const build = (s) =>
+    `https://image.pollinations.ai/prompt/${encodeURIComponent(
       prompt
-    )}?width=1280&height=960&nologo=true&seed=${seed + 1000}`;
-    img = await fetchAsBase64(retryUrl, 18000);
-  }
+    )}?width=1280&height=960&nologo=true&model=flux&seed=${s}&enhance=true`;
+
+  let img = await fetchAsBase64(build(seed), 25000);
+  if (!img) img = await fetchAsBase64(build(seed + 1000), 25000);
   return img;
 }
 
-async function searchImage(term) {
+// Busca la foto principal de una entidad conocida usando la API de Wikipedia
+// (más confiable que buscar frases sueltas en Commons).
+async function wikipediaPageImage(entity) {
+  try {
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+      entity
+    )}&srlimit=1&format=json&origin=*`;
+    const searchRes = await fetchWithTimeout(
+      searchUrl,
+      { headers: { "User-Agent": WIKI_UA } },
+      10000
+    );
+    if (!searchRes.ok) return null;
+    const searchData = await searchRes.json();
+    const pageTitle = searchData?.query?.search?.[0]?.title;
+    if (!pageTitle) return null;
+
+    const imgUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(
+      pageTitle
+    )}&prop=pageimages&pithumbsize=1280&format=json&origin=*`;
+    const imgRes = await fetchWithTimeout(
+      imgUrl,
+      { headers: { "User-Agent": WIKI_UA } },
+      10000
+    );
+    if (!imgRes.ok) return null;
+    const imgData = await imgRes.json();
+    const pages = imgData?.query?.pages;
+    if (!pages) return null;
+    const page = Object.values(pages)[0];
+    const thumb = page?.thumbnail?.source;
+    if (!thumb) return null;
+
+    return fetchAsBase64(thumb, 12000, { "User-Agent": WIKI_UA });
+  } catch {
+    return null;
+  }
+}
+
+async function commonsSearch(term) {
   try {
     const searchUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-      "filetype:bitmap " + term
-    )}&gsrnamespace=6&gsrlimit=3&prop=imageinfo&iiprop=url&iiurlwidth=1280&format=json&origin=*`;
-    const res = await fetchWithTimeout(searchUrl, {}, 10000);
+      term
+    )}&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url&iiurlwidth=1280&format=json&origin=*`;
+    const res = await fetchWithTimeout(
+      searchUrl,
+      { headers: { "User-Agent": WIKI_UA } },
+      10000
+    );
     if (!res.ok) return null;
     const data = await res.json();
     const pages = data?.query?.pages;
     if (!pages) return null;
-    const candidates = Object.values(pages);
-    for (const p of candidates) {
+    for (const p of Object.values(pages)) {
       const imgUrl = p?.imageinfo?.[0]?.thumburl || p?.imageinfo?.[0]?.url;
       if (!imgUrl) continue;
-      const b64 = await fetchAsBase64(imgUrl, 12000);
+      const b64 = await fetchAsBase64(imgUrl, 12000, { "User-Agent": WIKI_UA });
       if (b64) return b64;
     }
     return null;
@@ -176,12 +218,15 @@ async function searchImage(term) {
   }
 }
 
-// Siempre prioriza una foto real (se ve mucho mejor que la IA generativa gratuita).
-// Si no encuentra nada real, recién ahí genera con IA. El modo "search" solo
-// desactiva del todo el respaldo de IA.
-async function getImage(searchTerm, aiPrompt, mode, seed) {
-  const real = await searchImage(searchTerm || aiPrompt);
-  if (real) return real;
+// Orden de intentos: (1) foto real de la entidad en Wikipedia, (2) foto real
+// por búsqueda libre en Commons, (3) imagen generada con IA de alta calidad.
+async function getImage(entity, aiPrompt, mode, seed) {
+  if (entity) {
+    const wiki = await wikipediaPageImage(entity);
+    if (wiki) return wiki;
+    const commons = await commonsSearch(entity);
+    if (commons) return commons;
+  }
   if (mode === "search") return null;
   return aiImage(aiPrompt, seed);
 }
@@ -201,24 +246,27 @@ async function buildPptx(outline, imageMode) {
     x: -1, y: 5.85, w: 15.3, h: 0.02, fill: { color: PALETTE.goldLight }, rotate: -4,
   });
   cover.addShape("ellipse", {
-    x: 11.6, y: -1.2, w: 3.2, h: 3.2, fill: { color: "24344A" }, line: { type: "none" },
+    x: 11.6, y: -1.2, w: 3.2, h: 3.2, fill: { color: PALETTE.navy2 }, line: { type: "none" },
   });
   cover.addShape("ellipse", {
-    x: 12.6, y: -0.4, w: 1.6, h: 1.6, fill: { color: PALETTE.gold }, line: { type: "none" }, fill_opacity: 15,
+    x: -1.4, y: 6.2, w: 2.6, h: 2.6, fill: { color: PALETTE.navy2 }, line: { type: "none" },
+  });
+  cover.addShape("rect", {
+    x: 0.8, y: 1.75, w: 0.9, h: 0.06, fill: { color: PALETTE.gold }, line: { type: "none" },
   });
 
   cover.addText("PRESENTACIÓN", {
-    x: 0.8, y: 2.15, w: 8, h: 0.4,
+    x: 0.8, y: 2.0, w: 8, h: 0.4,
     fontFace: "Arial", fontSize: 13, color: PALETTE.gold,
     charSpacing: 3, bold: true,
   });
   cover.addText(outline.title || "Presentación", {
     x: 0.8,
-    y: 2.55,
+    y: 2.4,
     w: 11.7,
     h: 1.6,
     fontFace: "Georgia",
-    fontSize: 40,
+    fontSize: 42,
     bold: true,
     color: PALETTE.paper,
     align: "left",
@@ -226,7 +274,7 @@ async function buildPptx(outline, imageMode) {
   if (outline.subtitle) {
     cover.addText(outline.subtitle, {
       x: 0.8,
-      y: 4.0,
+      y: 3.9,
       w: 11.7,
       h: 0.8,
       fontFace: "Arial",
@@ -236,10 +284,9 @@ async function buildPptx(outline, imageMode) {
     });
   }
 
-  // Descarga TODAS las imágenes en paralelo antes de armar las diapositivas
   const images = await Promise.all(
     outline.slides.map((s, i) =>
-      getImage(s.imageSearchTerm, s.imagePrompt || s.title || outline.title, imageMode, i + 1)
+      getImage(s.imageEntity, s.imagePrompt || s.title || outline.title, imageMode, i + 1)
     )
   );
 
@@ -247,6 +294,14 @@ async function buildPptx(outline, imageMode) {
     const s = outline.slides[i];
     const slide = pres.addSlide();
     slide.background = { color: i % 2 === 0 ? PALETTE.paper : PALETTE.cream };
+
+    // Número grande decorativo de fondo
+    slide.addText(String(i + 1).padStart(2, "0"), {
+      x: -0.3, y: -0.6, w: 4, h: 2.2,
+      fontFace: "Georgia", fontSize: 130, bold: true,
+      color: i % 2 === 0 ? "F0EDE6" : "EFE7D2",
+      align: "left",
+    });
 
     const imageOnRight = i % 2 === 0;
     const textX = imageOnRight ? 0.7 : 6.9;
@@ -298,6 +353,10 @@ async function buildPptx(outline, imageMode) {
     const imgData = images[i];
 
     if (imgData) {
+      slide.addShape("rect", {
+        x: imgX - 0.08, y: 0.52, w: 5.66, h: 6.16,
+        fill: { color: PALETTE.navy }, line: { type: "none" },
+      });
       slide.addImage({
         data: imgData,
         x: imgX,
@@ -308,16 +367,28 @@ async function buildPptx(outline, imageMode) {
         shadow: {
           type: "outer",
           color: "000000",
-          opacity: 0.35,
-          blur: 12,
-          offset: 4,
+          opacity: 0.4,
+          blur: 14,
+          offset: 5,
           angle: 90,
         },
       });
       slide.addShape("rect", {
         x: imgX, y: 0.6, w: 5.5, h: 6.0,
         fill: { type: "none" },
-        line: { color: PALETTE.gold, width: 2 },
+        line: { color: PALETTE.gold, width: 2.5 },
+      });
+      const cs = 0.35;
+      [
+        [imgX - 0.08, 0.52],
+        [imgX + 5.66 - cs, 0.52],
+        [imgX - 0.08, 0.52 + 6.16 - cs],
+        [imgX + 5.66 - cs, 0.52 + 6.16 - cs],
+      ].forEach(([cx, cy]) => {
+        slide.addShape("rect", {
+          x: cx, y: cy, w: cs, h: 0.05,
+          fill: { color: PALETTE.gold }, line: { type: "none" },
+        });
       });
     } else {
       slide.addShape("rect", {
@@ -352,17 +423,34 @@ async function buildPptx(outline, imageMode) {
   return buffer;
 }
 
-async function addFadeTransitions(buffer) {
+// Aplica transiciones variadas (no solo fade) para que se sienta más dinámico
+// al pasar las diapositivas en modo presentación.
+async function addTransitions(buffer) {
   const zip = await JSZip.loadAsync(buffer);
-  const slideFiles = Object.keys(zip.files).filter((f) =>
-    /^ppt\/slides\/slide\d+\.xml$/.test(f)
-  );
+  const slideFiles = Object.keys(zip.files)
+    .filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))
+    .sort((a, b) => {
+      const na = parseInt(a.match(/slide(\d+)\.xml/)[1], 10);
+      const nb = parseInt(b.match(/slide(\d+)\.xml/)[1], 10);
+      return na - nb;
+    });
 
-  for (const path of slideFiles) {
+  for (let idx = 0; idx < slideFiles.length; idx++) {
+    const path = slideFiles[idx];
     let xml = await zip.file(path).async("string");
     if (xml.includes("<p:transition")) continue;
 
-    const transitionTag = `<p:transition spd="med"><p:fade/></p:transition>`;
+    const kind = TRANSITIONS[idx % TRANSITIONS.length];
+    let transitionTag;
+    if (kind === "fade") {
+      transitionTag = `<p:transition spd="med"><p:fade/></p:transition>`;
+    } else if (kind === "push") {
+      transitionTag = `<p:transition spd="med"><p:push dir="l"/></p:transition>`;
+    } else if (kind === "wipe") {
+      transitionTag = `<p:transition spd="med"><p:wipe dir="l"/></p:transition>`;
+    } else {
+      transitionTag = `<p:transition spd="med"><p:cover dir="l"/></p:transition>`;
+    }
 
     if (xml.includes("<p:timing")) {
       xml = xml.replace("<p:timing", `${transitionTag}<p:timing`);
@@ -387,7 +475,7 @@ export async function POST(req) {
 
     const outline = await generateOutline(topic.trim(), n);
     const rawBuffer = await buildPptx(outline, mode);
-    const finalBuffer = await addFadeTransitions(rawBuffer);
+    const finalBuffer = await addTransitions(rawBuffer);
 
     return new Response(finalBuffer, {
       status: 200,
@@ -404,4 +492,5 @@ export async function POST(req) {
       { status: 500 }
     );
   }
-}
+          }
+    
