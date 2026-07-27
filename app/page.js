@@ -8,7 +8,7 @@ export default function Home() {
   const [imageMode, setImageMode] = useState("ai");
   const [transitionStyle, setTransitionStyle] = useState("variado");
   const [theme, setTheme] = useState("dorado");
-  const [imageModel, setImageModel] = useState("flux");
+  const [imageStyle, setImageStyle] = useState("comic");
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(false);
@@ -26,7 +26,7 @@ export default function Home() {
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic, count, imageMode, transitionStyle, theme, imageModel }),
+        body: JSON.stringify({ topic, count, imageMode, transitionStyle, theme, imageStyle }),
       });
 
       if (!res.ok) {
@@ -148,23 +148,35 @@ export default function Home() {
             </div>
           </div>
 
-          <div>
-            <label>Modelo de imagen (IA)</label>
-            <div className="imgmode" style={{ flexWrap: "wrap" }}>
-              <button type="button" className={imageModel === "flux" ? "active" : ""} onClick={() => setImageModel("flux")}>
-                Flux
-              </button>
-              <button type="button" className={imageModel === "realista" ? "active" : ""} onClick={() => setImageModel("realista")}>
-                Realista
-              </button>
-              <button type="button" className={imageModel === "rapido" ? "active" : ""} onClick={() => setImageModel("rapido")}>
-                Rápido
-              </button>
-              <button type="button" className={imageModel === "anime" ? "active" : ""} onClick={() => setImageModel("anime")}>
-                Ilustrado
-              </button>
+          {imageMode === "ai" && (
+            <div className="style-reveal">
+              <style jsx>{`
+                .style-reveal {
+                  animation: revealDown 0.25s ease-out;
+                  overflow: hidden;
+                }
+                @keyframes revealDown {
+                  from { opacity: 0; max-height: 0; transform: translateY(-6px); }
+                  to { opacity: 1; max-height: 200px; transform: translateY(0); }
+                }
+              `}</style>
+              <label>Estilo de las imágenes IA</label>
+              <div className="imgmode" style={{ flexWrap: "wrap" }}>
+                <button type="button" className={imageStyle === "realista" ? "active" : ""} onClick={() => setImageStyle("realista")}>
+                  Realista
+                </button>
+                <button type="button" className={imageStyle === "animado" ? "active" : ""} onClick={() => setImageStyle("animado")}>
+                  Animado
+                </button>
+                <button type="button" className={imageStyle === "comic" ? "active" : ""} onClick={() => setImageStyle("comic")}>
+                  Cómic
+                </button>
+                <button type="button" className={imageStyle === "digital" ? "active" : ""} onClick={() => setImageStyle("digital")}>
+                  Arte digital
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           <div>
             <label>Estilo de transiciones</label>
