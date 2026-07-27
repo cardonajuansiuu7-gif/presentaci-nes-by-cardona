@@ -7,42 +7,26 @@ export const maxDuration = 60;
 const GOLD = "C9A227";
 const GOLD_LIGHT = "E8D48A";
 
-// Tres "temas" de fondo que van rotando para dar variedad visual
 const THEMES = [
-  {
-    bg: "FFFFFF",
-    ink: "1A1A1A",
-    muted: "6B7280",
-    numTint: "F0EDE6",
-    pillBg: "1B2430",
-    pillText: "FFFFFF",
-    accent: GOLD,
-  },
-  {
-    bg: "F7F3EA",
-    ink: "1A1A1A",
-    muted: "6B7280",
-    numTint: "EFE7D2",
-    pillBg: "1B2430",
-    pillText: "FFFFFF",
-    accent: GOLD,
-  },
-  {
-    bg: "1B2430",
-    ink: "FFFFFF",
-    muted: "C7CCD4",
-    numTint: "24344A",
-    pillBg: GOLD,
-    pillText: "1B2430",
-    accent: GOLD_LIGHT,
-  },
+  { bg: "FFFFFF", ink: "1A1A1A", muted: "6B7280", numTint: "F0EDE6", pillBg: "1B2430", pillText: "FFFFFF", accent: GOLD },
+  { bg: "F7F3EA", ink: "1A1A1A", muted: "6B7280", numTint: "EFE7D2", pillBg: "1B2430", pillText: "FFFFFF", accent: GOLD },
+  { bg: "1B2430", ink: "FFFFFF", muted: "C7CCD4", numTint: "24344A", pillBg: GOLD, pillText: "1B2430", accent: GOLD_LIGHT },
 ];
 
-const TRANSITIONS = [
-  "fade", "push", "wipe", "cover", "pull", "circle",
-  "dissolve", "newsflash", "wheel", "blinds", "checker",
-  "comb", "plus", "wedge", "strips", "diamond", "split",
-];
+const TRANSITION_SETS = {
+  suave: ["fade", "dissolve", "pull", "cut"],
+  dinamico: ["push", "wipe", "wheel", "blinds", "checker", "cover", "comb"],
+  variado: [
+    "fade", "push", "wipe", "cover", "pull", "circle", "dissolve",
+    "newsflash", "wheel", "blinds", "checker", "comb", "plus", "wedge",
+    "strips", "diamond", "split",
+  ],
+  aleatorio: [
+    "fade", "push", "wipe", "cover", "pull", "circle", "dissolve",
+    "newsflash", "wheel", "blinds", "checker", "comb", "plus", "wedge",
+    "strips", "diamond", "split", "cut",
+  ],
+};
 
 async function generateOutline(topic, count) {
   const key = process.env.GEMINI_API_KEY;
@@ -69,7 +53,8 @@ Responde SOLO con un JSON válido, sin texto adicional, con esta forma exacta:
       ],
       "imagePrompt": "descripción visual en inglés, concreta y realista, para generar una imagen fotorrealista relacionada",
       "imageEntity": "nombre en inglés de UNA entidad conocida principal para esta diapositiva. Solo el nombre propio.",
-      "imageEntity2": "nombre en inglés de UNA SEGUNDA entidad conocida distinta y relacionada. Solo el nombre propio."
+      "imageEntity2": "nombre en inglés de UNA SEGUNDA entidad conocida distinta y relacionada. Solo el nombre propio.",
+      "imageCaption": "nombre corto para mostrar como leyenda sobre la foto principal (ej: 'Lionel Messi' o 'Estadio Lusail')"
     }
   ]
 }
@@ -78,6 +63,7 @@ Reglas:
 - Cada diapositiva debe tener entre 3 y 5 bullets, cada uno con "lead" (2-4 palabras) y "rest" (hasta 10 palabras).
 - "imagePrompt" siempre en inglés, describiendo una escena o imagen real, no un texto ni un diagrama.
 - "imageEntity" e "imageEntity2" deben ser SOLO nombres propios conocidos, nunca frases, y distintos entre sí.
+- "imageCaption" corto (máx 4 palabras), en español.
 - El array "slides" debe tener exactamente ${count} elementos.`;
 
   const maxRetries = 3;
@@ -104,19 +90,13 @@ Reglas:
         const errText = await res.text().catch(() => "");
         if ((res.status === 503 || res.status === 429) && attempt < maxRetries) {
           lastError = new Error(
-            `La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(
-              0,
-              200
-            )}`
+            `La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(0, 200)}`
           );
           await new Promise((r) => setTimeout(r, attempt * 1500));
           continue;
         }
         throw new Error(
-          `La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(
-            0,
-            200
-          )}`
+          `La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(0, 200)}`
         );
       }
 
@@ -149,13 +129,10 @@ Reglas:
 function fetchWithTimeout(url, options = {}, ms = 15000) {
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), ms);
-  return fetch(url, { ...options, signal: controller.signal }).finally(() =>
-    clearTimeout(id)
-  );
+  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(id));
 }
 
-const WIKI_UA =
-  "SlideDeckBot/1.0 (presentaciones automaticas; contacto: no-reply@vercel.app)";
+const WIKI_UA = "SlideDeckBot/1.0 (presentaciones automaticas; contacto: no-reply@vercel.app)";
 
 async function fetchAsBase64(url, ms, headers = {}) {
   try {
@@ -172,9 +149,7 @@ async function fetchAsBase64(url, ms, headers = {}) {
 
 async function aiImage(prompt, seed) {
   const build = (s) =>
-    `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      prompt
-    )}?width=1280&height=960&nologo=true&model=flux&seed=${s}&enhance=true`;
+    `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1280&height=960&nologo=true&model=flux&seed=${s}&enhance=true`;
   let img = await fetchAsBase64(build(seed), 25000);
   if (!img) img = await fetchAsBase64(build(seed + 1000), 25000);
   return img;
@@ -182,27 +157,15 @@ async function aiImage(prompt, seed) {
 
 async function wikipediaPageImage(entity) {
   try {
-    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-      entity
-    )}&srlimit=1&format=json&origin=*`;
-    const searchRes = await fetchWithTimeout(
-      searchUrl,
-      { headers: { "User-Agent": WIKI_UA } },
-      10000
-    );
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(entity)}&srlimit=1&format=json&origin=*`;
+    const searchRes = await fetchWithTimeout(searchUrl, { headers: { "User-Agent": WIKI_UA } }, 10000);
     if (!searchRes.ok) return null;
     const searchData = await searchRes.json();
     const pageTitle = searchData?.query?.search?.[0]?.title;
     if (!pageTitle) return null;
 
-    const imgUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(
-      pageTitle
-    )}&prop=pageimages&pithumbsize=1280&format=json&origin=*`;
-    const imgRes = await fetchWithTimeout(
-      imgUrl,
-      { headers: { "User-Agent": WIKI_UA } },
-      10000
-    );
+    const imgUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(pageTitle)}&prop=pageimages&pithumbsize=1280&format=json&origin=*`;
+    const imgRes = await fetchWithTimeout(imgUrl, { headers: { "User-Agent": WIKI_UA } }, 10000);
     if (!imgRes.ok) return null;
     const imgData = await imgRes.json();
     const pages = imgData?.query?.pages;
@@ -219,14 +182,8 @@ async function wikipediaPageImage(entity) {
 
 async function commonsSearch(term) {
   try {
-    const searchUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-      term
-    )}&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url&iiurlwidth=1280&format=json&origin=*`;
-    const res = await fetchWithTimeout(
-      searchUrl,
-      { headers: { "User-Agent": WIKI_UA } },
-      10000
-    );
+    const searchUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(term)}&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url&iiurlwidth=1280&format=json&origin=*`;
+    const res = await fetchWithTimeout(searchUrl, { headers: { "User-Agent": WIKI_UA } }, 10000);
     if (!res.ok) return null;
     const data = await res.json();
     const pages = data?.query?.pages;
@@ -263,54 +220,78 @@ async function getSlideImages(entity1, entity2, aiPrompt, mode, seed) {
   return [imgA, imgB];
 }
 
+// Simula una barra de acento con efecto degradado apilando rectángulos
+// de opacidad decreciente (los degradados reales de pptxgenjs son poco fiables).
+function addGradientBar(slide, x, y, w, h, color) {
+  const steps = 4;
+  for (let k = 0; k < steps; k++) {
+    slide.addShape("rect", {
+      x: x + (w / steps) * k, y, w: w / steps, h,
+      fill: { color, transparency: k * 20 },
+      line: { type: "none" },
+    });
+  }
+}
+
+// Simula un degradado oscuro tipo "cine" en la base de una foto, para poner
+// una leyenda legible encima sin tapar la imagen.
+function addCaptionGradient(slide, x, y, w, h, caption, accent) {
+  const bandH = h * 0.28;
+  const steps = 5;
+  for (let k = 0; k < steps; k++) {
+    slide.addShape("rect", {
+      x, y: y + h - bandH + (bandH / steps) * k, w, h: bandH / steps,
+      fill: { color: "000000", transparency: 85 - k * 14 },
+      line: { type: "none" },
+    });
+  }
+  if (caption) {
+    slide.addShape("rect", {
+      x: x + 0.15, y: y + h - 0.5, w: 0.3, h: 0.03,
+      fill: { color: accent }, line: { type: "none" },
+    });
+    slide.addText(caption, {
+      x: x + 0.15, y: y + h - 0.45, w: w - 0.3, h: 0.35,
+      fontFace: "Trebuchet MS", fontSize: 12, bold: true, color: "FFFFFF",
+      align: "left", valign: "middle",
+    });
+  }
+}
+
 async function buildPptx(outline, imageMode) {
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
 
   // ---------- PORTADA ----------
-  const coverImg = await getOneImage(
-    outline.coverEntity,
-    `${outline.title}, cinematic photo`,
-    imageMode,
-    1
-  );
+  const coverImg = await getOneImage(outline.coverEntity, `${outline.title}, cinematic photo`, imageMode, 1);
 
   const cover = pres.addSlide();
   cover.background = { color: "1B2430" };
 
   if (coverImg) {
-    cover.addImage({
-      data: coverImg, x: 0, y: 0, w: 13.33, h: 7.5,
-      sizing: { type: "cover", w: 13.33, h: 7.5 },
-    });
-    cover.addShape("rect", {
-      x: 0, y: 0, w: 13.33, h: 7.5,
-      fill: { color: "1B2430", transparency: 35 }, line: { type: "none" },
-    });
-    cover.addShape("rect", {
-      x: 0, y: 3.7, w: 13.33, h: 3.8,
-      fill: { color: "000000", transparency: 55 }, line: { type: "none" },
-    });
+    cover.addImage({ data: coverImg, x: 0, y: 0, w: 13.33, h: 7.5, sizing: { type: "cover", w: 13.33, h: 7.5 } });
+    cover.addShape("rect", { x: 0, y: 0, w: 13.33, h: 7.5, fill: { color: "1B2430", transparency: 35 }, line: { type: "none" } });
+    cover.addShape("rect", { x: 0, y: 3.7, w: 13.33, h: 3.8, fill: { color: "000000", transparency: 55 }, line: { type: "none" } });
   }
 
+  // Glow (brillo) detrás de la franja diagonal dorada
   cover.addShape("rect", {
-    x: -1, y: 5.6, w: 15.3, h: 0.06, fill: { color: GOLD }, rotate: -4,
+    x: -1.2, y: 5.4, w: 15.7, h: 0.5,
+    fill: { color: GOLD, transparency: 82 }, line: { type: "none" }, rotate: -4,
   });
-  cover.addShape("rect", {
-    x: -1, y: 5.85, w: 15.3, h: 0.02, fill: { color: GOLD_LIGHT }, rotate: -4,
-  });
-  cover.addShape("rect", {
-    x: 0.8, y: 1.75, w: 0.9, h: 0.06, fill: { color: GOLD }, line: { type: "none" },
-  });
+  cover.addShape("rect", { x: -1, y: 5.6, w: 15.3, h: 0.06, fill: { color: GOLD }, rotate: -4 });
+  cover.addShape("rect", { x: -1, y: 5.85, w: 15.3, h: 0.02, fill: { color: GOLD_LIGHT }, rotate: -4 });
+
+  addGradientBar(cover, 0.8, 1.75, 0.9, 0.06, GOLD);
 
   cover.addText("PRESENTACIÓN", {
     x: 0.8, y: 2.0, w: 8, h: 0.4,
-    fontFace: "Trebuchet MS", fontSize: 13, color: GOLD,
-    charSpacing: 3, bold: true,
+    fontFace: "Trebuchet MS", fontSize: 13, color: GOLD, charSpacing: 3, bold: true,
   });
   cover.addText(outline.title || "Presentación", {
     x: 0.8, y: 2.4, w: 11.7, h: 1.6,
     fontFace: "Georgia", fontSize: 42, bold: true, color: "FFFFFF", align: "left",
+    shadow: { type: "outer", color: "000000", opacity: 0.5, blur: 8, offset: 2, angle: 90 },
   });
   if (outline.subtitle) {
     cover.addText(outline.subtitle, {
@@ -321,11 +302,7 @@ async function buildPptx(outline, imageMode) {
 
   const slideImages = await Promise.all(
     outline.slides.map((s, i) =>
-      getSlideImages(
-        s.imageEntity, s.imageEntity2,
-        s.imagePrompt || s.title || outline.title,
-        imageMode, (i + 1) * 10
-      )
+      getSlideImages(s.imageEntity, s.imageEntity2, s.imagePrompt || s.title || outline.title, imageMode, (i + 1) * 10)
     )
   );
 
@@ -337,8 +314,8 @@ async function buildPptx(outline, imageMode) {
 
     slide.addText(String(i + 1).padStart(2, "0"), {
       x: -0.3, y: -0.6, w: 4, h: 2.2,
-      fontFace: "Impact", fontSize: 130, bold: true,
-      color: theme.numTint, align: "left",
+      fontFace: "Impact", fontSize: 130, bold: true, color: theme.numTint, align: "left",
+      shadow: { type: "outer", color: theme.accent, opacity: 0.25, blur: 20, offset: 0, angle: 0 },
     });
 
     const imageOnRight = i % 2 === 0;
@@ -355,12 +332,8 @@ async function buildPptx(outline, imageMode) {
       fontFace: "Georgia", fontSize: 25, bold: true, color: theme.ink,
     });
 
-    slide.addShape("rect", {
-      x: textX, y: 1.5, w: 2.0, h: 0.02,
-      fill: { color: theme.accent }, line: { type: "none" },
-    });
+    addGradientBar(slide, textX, 1.5, 2.0, 0.03, theme.accent);
 
-    // Viñetas con negrita (idea clave) + cursiva (detalle)
     const bulletRuns = [];
     const rawBullets = s.bullets || [];
     rawBullets.forEach((b, bi) => {
@@ -371,20 +344,14 @@ async function buildPptx(outline, imageMode) {
         text: lead,
         options: {
           bullet: { code: "25CF", color: theme.accent },
-          bold: true,
-          color: theme.ink,
-          fontFace: "Calibri",
-          breakLine: false,
+          bold: true, color: theme.ink, fontFace: "Calibri", breakLine: false,
         },
       });
       bulletRuns.push({
         text: rest ? ` ${rest}` : "",
         options: {
-          italic: true,
-          color: theme.muted,
-          fontFace: "Calibri",
-          breakLine: bi < rawBullets.length - 1,
-          paraSpaceAfter: 10,
+          italic: true, color: theme.muted, fontFace: "Calibri",
+          breakLine: bi < rawBullets.length - 1, paraSpaceAfter: 10,
         },
       });
     });
@@ -409,6 +376,7 @@ async function buildPptx(outline, imageMode) {
         sizing: { type: "cover", w: 5.5, h: 6.0 },
         shadow: { type: "outer", color: "000000", opacity: 0.4, blur: 14, offset: 5, angle: 90 },
       });
+      addCaptionGradient(slide, imgX, 0.6, 5.5, 6.0, s.imageCaption || s.imageEntity, theme.accent);
       slide.addShape("rect", {
         x: imgX, y: 0.6, w: 5.5, h: 6.0,
         fill: { type: "none" }, line: { color: theme.accent, width: 2.5 },
@@ -420,8 +388,7 @@ async function buildPptx(outline, imageMode) {
       });
       slide.addText((s.title || outline.title || "?").charAt(0).toUpperCase(), {
         x: imgX, y: 2.6, w: 5.5, h: 2.0,
-        fontFace: "Georgia", fontSize: 90, bold: true,
-        color: theme.accent, align: "center", valign: "middle",
+        fontFace: "Georgia", fontSize: 90, bold: true, color: theme.accent, align: "center", valign: "middle",
       });
     }
 
@@ -441,14 +408,18 @@ async function buildPptx(outline, imageMode) {
       });
     }
 
+    // Glow detrás de la píldora de número de página
+    slide.addShape("roundRect", {
+      x: 12.0, y: 6.85, w: 1.05, h: 0.55, rectRadius: 0.25,
+      fill: { color: theme.accent, transparency: 80 }, line: { type: "none" },
+    });
     slide.addShape("roundRect", {
       x: 12.15, y: 6.95, w: 0.75, h: 0.35, rectRadius: 0.18,
       fill: { color: theme.pillBg }, line: { type: "none" },
     });
     slide.addText(`${i + 1} / ${outline.slides.length}`, {
       x: 12.15, y: 6.95, w: 0.75, h: 0.35,
-      fontFace: "Trebuchet MS", fontSize: 10, color: theme.pillText,
-      align: "center", valign: "middle",
+      fontFace: "Trebuchet MS", fontSize: 10, color: theme.pillText, align: "center", valign: "middle",
     });
   }
 
@@ -456,7 +427,7 @@ async function buildPptx(outline, imageMode) {
   return buffer;
 }
 
-async function addTransitions(buffer) {
+async function addTransitions(buffer, style) {
   const zip = await JSZip.loadAsync(buffer);
   const slideFiles = Object.keys(zip.files)
     .filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))
@@ -466,6 +437,9 @@ async function addTransitions(buffer) {
       return na - nb;
     });
 
+  const pool = TRANSITION_SETS[style] || TRANSITION_SETS.variado;
+  const isRandom = style === "aleatorio";
+
   const tagFor = (kind) => {
     switch (kind) {
       case "fade": return `<p:transition spd="med"><p:fade/></p:transition>`;
@@ -473,6 +447,7 @@ async function addTransitions(buffer) {
       case "wipe": return `<p:transition spd="med"><p:wipe dir="l"/></p:transition>`;
       case "cover": return `<p:transition spd="med"><p:cover dir="l"/></p:transition>`;
       case "pull": return `<p:transition spd="med"><p:pull dir="l"/></p:transition>`;
+      case "cut": return `<p:transition spd="med"><p:cut/></p:transition>`;
       case "circle": return `<p:transition spd="med"><p:circle/></p:transition>`;
       case "dissolve": return `<p:transition spd="med"><p:dissolve/></p:transition>`;
       case "newsflash": return `<p:transition spd="med"><p:newsflash/></p:transition>`;
@@ -494,7 +469,8 @@ async function addTransitions(buffer) {
     let xml = await zip.file(path).async("string");
     if (xml.includes("<p:transition")) continue;
 
-    const transitionTag = tagFor(TRANSITIONS[idx % TRANSITIONS.length]);
+    const kind = isRandom ? pool[Math.floor(Math.random() * pool.length)] : pool[idx % pool.length];
+    const transitionTag = tagFor(kind);
 
     if (xml.includes("<p:timing")) {
       xml = xml.replace("<p:timing", `${transitionTag}<p:timing`);
@@ -509,32 +485,15 @@ async function addTransitions(buffer) {
 
 export async function POST(req) {
   try {
-    const { topic, count, imageMode } = await req.json();
+    const { topic, count, imageMode, transitionStyle } = await req.json();
 
     if (!topic || typeof topic !== "string" || !topic.trim()) {
       return Response.json({ error: "Falta el tema de la presentación." }, { status: 400 });
     }
     const n = Math.min(10, Math.max(3, Number(count) || 6));
     const mode = imageMode === "search" ? "search" : "ai";
+    const style = TRANSITION_SETS[transitionStyle] ? transitionStyle : "variado";
 
     const outline = await generateOutline(topic.trim(), n);
     const rawBuffer = await buildPptx(outline, mode);
-    const finalBuffer = await addTransitions(rawBuffer);
-
-    return new Response(finalBuffer, {
-      status: 200,
-      headers: {
-        "Content-Type":
-          "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "Content-Disposition": `attachment; filename="presentacion.pptx"`,
-      },
-    });
-  } catch (err) {
-    console.error(err);
-    return Response.json(
-      { error: err?.message || "Error generando la presentación." },
-      { status: 500 }
-    );
-  }
-  }
-                            
+    const finalBuffer = await addTransit
