@@ -44,12 +44,32 @@ const THEME_PALETTES = {
   },
 };
 
-// ---------- MODELOS DE IMAGEN GRATIS (Pollinations) ----------
-const IMAGE_MODELS = {
-  flux: "flux",
-  realista: "flux-realism",
-  rapido: "turbo",
-  anime: "flux-anime",
+// ---------- ESTILOS DE IMAGEN IA (modelo Pollinations + instrucción para Gemini) ----------
+const IMAGE_STYLES = {
+  realista: {
+    label: "Realista",
+    model: "flux-realism",
+    geminiHint: "estilo FOTORREALISTA: como una fotografia real tomada con camara profesional, iluminacion natural, alto detalle, nada de ilustracion ni dibujo",
+    suffix: "photorealistic, professional photography, natural lighting, high detail, realistic",
+  },
+  animado: {
+    label: "Animado",
+    model: "flux-anime",
+    geminiHint: "estilo ANIMADO / cartoon: como un fotograma de pelicula animada o anime, colores vivos y saturados, trazos limpios, expresivo",
+    suffix: "vibrant animated cartoon style, anime, clean bold outlines, saturated colors, expressive",
+  },
+  comic: {
+    label: "Comic",
+    model: "flux",
+    geminiHint: "estilo COMIC / novela grafica: como una portada de comic o ilustracion editorial, lineas de tinta marcadas, sombreado dramatico, colores intensos, composicion heroica y dinamica",
+    suffix: "epic comic book illustration, graphic novel cover art, bold ink outlines, dramatic dynamic lighting, vibrant saturated colors, dynamic heroic composition",
+  },
+  digital: {
+    label: "Arte digital",
+    model: "turbo",
+    geminiHint: "estilo ARTE DIGITAL moderno: ilustracion digital estilizada, pinceladas visibles, paleta de color llamativa, look de portada artistica",
+    suffix: "modern digital painting, stylized illustration, vibrant color palette, trending digital art",
+  },
 };
 
 const TRANSITION_SETS = {
@@ -59,11 +79,16 @@ const TRANSITION_SETS = {
   aleatorio: ["fade", "push", "wipe", "cover", "pull", "circle", "dissolve", "newsflash", "wheel", "blinds", "checker", "comb", "plus", "wedge", "strips", "diamond", "split", "cut"],
 };
 
-async function generateOutline(topic, count) {
+async function generateOutline(topic, count, styleInfo, imageMode) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) {
     throw new Error("Falta configurar GEMINI_API_KEY en las variables de entorno del proyecto.");
   }
+
+  const imagePromptRule =
+    imageMode === "ai"
+      ? `"imagePrompt" siempre en inglés, describiendo una escena visual concreta y detallada (sujeto, accion, ambiente, composicion) en ${styleInfo.geminiHint}. No describas texto, diagramas ni logos.`
+      : `"imagePrompt" siempre en inglés, describiendo una escena visual concreta y realista relacionada, para usarse como respaldo si no se encuentra una foto real.`;
 
   const prompt = `Eres un experto diseñador de presentaciones. Crea el contenido para una presentación de PowerPoint sobre: "${topic}".
 
@@ -80,7 +105,7 @@ Responde SOLO con un JSON válido, sin texto adicional, con esta forma exacta:
       "bullets": [
         { "lead": "2-4 palabras clave, en negrita, que resuman el punto", "rest": "el resto de la frase, en cursiva, con el detalle o contexto (máximo 10 palabras)" }
       ],
-      "imagePrompt": "descripción visual en inglés, concreta y realista, para generar una imagen fotorrealista relacionada",
+      "imagePrompt": "descripción visual en inglés para generar la imagen relacionada",
       "imageEntity": "nombre en inglés de UNA entidad conocida principal para esta diapositiva. Solo el nombre propio.",
       "imageEntity2": "nombre en inglés de UNA SEGUNDA entidad conocida distinta y relacionada. Solo el nombre propio.",
       "imageCaption": "nombre corto para mostrar como leyenda sobre la foto principal (ej: 'Lionel Messi' o 'Estadio Lusail')"
@@ -90,7 +115,7 @@ Responde SOLO con un JSON válido, sin texto adicional, con esta forma exacta:
 
 Reglas:
 - Cada diapositiva debe tener entre 3 y 5 bullets, cada uno con "lead" (2-4 palabras) y "rest" (hasta 10 palabras).
-- "imagePrompt" siempre en inglés, describiendo una escena o imagen real, no un texto ni un diagrama.
+- ${imagePromptRule}
 - "imageEntity" e "imageEntity2" deben ser SOLO nombres propios conocidos, nunca frases, y distintos entre sí.
 - "imageCaption" corto (máx 4 palabras), en español.
 - El array "slides" debe tener exactamente ${count} elementos.`;
@@ -169,17 +194,16 @@ async function fetchAsBase64(url, ms, headers = {}) {
   }
 }
 
-async function aiImage(prompt, seed, modelName) {
-  const build = (s) =>
-    `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1280&height=960&nologo=true&model=${modelName}&seed=${s}&enhance=true`;
-  let img = await fetchAsBase64(build(seed), 25000);
-  if (!img) img = await fetchAsBase64(build(seed + 1000), 25000);
+async function aiImage(prompt, seed, styleInfo) {
+  const fullPrompt = styleInfo?.suffix ? `${prompt}, ${styleInfo.suffix}` : prompt;
+  const modelName = styleInfo?.model || "flux";
+  const build = (s, m) =>
+    `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}?width=1280&height=960&nologo=true&model=${m}&seed=${s}&enhance=true`;
+  let img = await fetchAsBase64(build(seed, modelName), 25000);
+  if (!img) img = await fetchAsBase64(build(seed + 1000, modelName), 25000);
   // Si el modelo elegido falla del todo, respaldo con "flux" (el más confiable)
   if (!img && modelName !== "flux") {
-    img = await fetchAsBase64(
-      `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1280&height=960&nologo=true&model=flux&seed=${seed + 2000}&enhance=true`,
-      25000
-    );
+    img = await fetchAsBase64(build(seed + 2000, "flux"), 25000);
   }
   return img;
 }
@@ -229,21 +253,24 @@ async function commonsSearch(term) {
   }
 }
 
-async function getOneImage(entity, aiPrompt, mode, seed, modelName) {
-  if (entity) {
-    const wiki = await wikipediaPageImage(entity);
-    if (wiki) return wiki;
-    const commons = await commonsSearch(entity);
-    if (commons) return commons;
+async function getOneImage(entity, aiPrompt, mode, seed, styleInfo) {
+  if (mode === "search") {
+    if (entity) {
+      const wiki = await wikipediaPageImage(entity);
+      if (wiki) return wiki;
+      const commons = await commonsSearch(entity);
+      if (commons) return commons;
+    }
+    return null;
   }
-  if (mode === "search") return null;
-  return aiImage(aiPrompt, seed, modelName);
+  // mode === "ai": siempre generar con el estilo elegido, sin tirar de fotos reales
+  return aiImage(aiPrompt, seed, styleInfo);
 }
 
-async function getSlideImages(entity1, entity2, aiPrompt, mode, seed, modelName) {
+async function getSlideImages(entity1, entity2, aiPrompt, mode, seed, styleInfo) {
   const [imgA, imgB] = await Promise.all([
-    getOneImage(entity1, aiPrompt, mode, seed, modelName),
-    getOneImage(entity2, aiPrompt + ", alternate angle", mode, seed + 500, modelName),
+    getOneImage(entity1, aiPrompt, mode, seed, styleInfo),
+    getOneImage(entity2, aiPrompt + ", alternate angle", mode, seed + 500, styleInfo),
   ]);
   if (imgA && imgB && imgA === imgB) return [imgA, null];
   return [imgA, imgB];
@@ -283,12 +310,12 @@ function addTitleBadge(slide, x, y, accent) {
   slide.addShape("rect", { x: x - 0.02, y: y + 0.03, w: 0.06, h: 0.28, fill: { color: accent, transparency: 30 }, line: { type: "none" } });
 }
 
-async function buildPptx(outline, imageMode, paletteKey, modelName) {
+async function buildPptx(outline, imageMode, paletteKey, styleInfo) {
   const palette = THEME_PALETTES[paletteKey] || THEME_PALETTES.dorado;
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
 
-  const coverImg = await getOneImage(outline.coverEntity, `${outline.title}, cinematic photo`, imageMode, 1, modelName);
+  const coverImg = await getOneImage(outline.coverEntity, `${outline.title}, cinematic dramatic scene`, imageMode, 1, styleInfo);
 
   const cover = pres.addSlide();
   cover.background = { color: palette.coverBg };
@@ -326,7 +353,7 @@ async function buildPptx(outline, imageMode, paletteKey, modelName) {
 
   const slideImages = await Promise.all(
     outline.slides.map((s, i) =>
-      getSlideImages(s.imageEntity, s.imageEntity2, s.imagePrompt || s.title || outline.title, imageMode, (i + 1) * 10, modelName)
+      getSlideImages(s.imageEntity, s.imageEntity2, s.imagePrompt || s.title || outline.title, imageMode, (i + 1) * 10, styleInfo)
     )
   );
 
@@ -483,7 +510,7 @@ async function addTransitions(buffer, style) {
 
 export async function POST(req) {
   try {
-    const { topic, count, imageMode, transitionStyle, theme, imageModel } = await req.json();
+    const { topic, count, imageMode, transitionStyle, theme, imageStyle } = await req.json();
 
     if (!topic || typeof topic !== "string" || !topic.trim()) {
       return Response.json({ error: "Falta el tema de la presentación." }, { status: 400 });
@@ -492,10 +519,10 @@ export async function POST(req) {
     const mode = imageMode === "search" ? "search" : "ai";
     const style = TRANSITION_SETS[transitionStyle] ? transitionStyle : "variado";
     const paletteKey = THEME_PALETTES[theme] ? theme : "dorado";
-    const modelName = IMAGE_MODELS[imageModel] || IMAGE_MODELS.flux;
+    const styleInfo = IMAGE_STYLES[imageStyle] || IMAGE_STYLES.comic;
 
-    const outline = await generateOutline(topic.trim(), n);
-    const rawBuffer = await buildPptx(outline, mode, paletteKey, modelName);
+    const outline = await generateOutline(topic.trim(), n, styleInfo, mode);
+    const rawBuffer = await buildPptx(outline, mode, paletteKey, styleInfo);
     const finalBuffer = await addTransitions(rawBuffer, style);
 
     return new Response(finalBuffer, {
