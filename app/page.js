@@ -6,6 +6,7 @@ export default function Home() {
   const [topic, setTopic] = useState("");
   const [count, setCount] = useState(6);
   const [imageMode, setImageMode] = useState("ai");
+  const [transitionStyle, setTransitionStyle] = useState("variado");
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(false);
@@ -23,7 +24,7 @@ export default function Home() {
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic, count, imageMode }),
+        body: JSON.stringify({ topic, count, imageMode, transitionStyle }),
       });
 
       if (!res.ok) {
@@ -127,6 +128,40 @@ export default function Home() {
             </div>
           </div>
 
+          <div>
+            <label>Estilo de transiciones</label>
+            <div className="imgmode" style={{ flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={transitionStyle === "suave" ? "active" : ""}
+                onClick={() => setTransitionStyle("suave")}
+              >
+                Suave
+              </button>
+              <button
+                type="button"
+                className={transitionStyle === "dinamico" ? "active" : ""}
+                onClick={() => setTransitionStyle("dinamico")}
+              >
+                Dinámico
+              </button>
+              <button
+                type="button"
+                className={transitionStyle === "variado" ? "active" : ""}
+                onClick={() => setTransitionStyle("variado")}
+              >
+                Variado
+              </button>
+              <button
+                type="button"
+                className={transitionStyle === "aleatorio" ? "active" : ""}
+                onClick={() => setTransitionStyle("aleatorio")}
+              >
+                Aleatorio
+              </button>
+            </div>
+          </div>
+
           <button className="submit" type="submit" disabled={loading}>
             {loading ? "Creando…" : "Crear presentación"}
           </button>
@@ -143,4 +178,5 @@ export default function Home() {
       </div>
     </main>
   );
-    }
+                                                  }
+                  
