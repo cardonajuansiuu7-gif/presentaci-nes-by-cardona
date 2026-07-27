@@ -7,6 +7,8 @@ export default function Home() {
   const [count, setCount] = useState(6);
   const [imageMode, setImageMode] = useState("ai");
   const [transitionStyle, setTransitionStyle] = useState("variado");
+  const [theme, setTheme] = useState("dorado");
+  const [imageModel, setImageModel] = useState("flux");
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(false);
@@ -24,7 +26,7 @@ export default function Home() {
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic, count, imageMode, transitionStyle }),
+        body: JSON.stringify({ topic, count, imageMode, transitionStyle, theme, imageModel }),
       });
 
       if (!res.ok) {
@@ -129,6 +131,42 @@ export default function Home() {
           </div>
 
           <div>
+            <label>Tema visual</label>
+            <div className="imgmode" style={{ flexWrap: "wrap" }}>
+              <button type="button" className={theme === "dorado" ? "active" : ""} onClick={() => setTheme("dorado")}>
+                Dorado clásico
+              </button>
+              <button type="button" className={theme === "editorial" ? "active" : ""} onClick={() => setTheme("editorial")}>
+                Editorial azul
+              </button>
+              <button type="button" className={theme === "minimal" ? "active" : ""} onClick={() => setTheme("minimal")}>
+                Minimal
+              </button>
+              <button type="button" className={theme === "vibrante" ? "active" : ""} onClick={() => setTheme("vibrante")}>
+                Vibrante
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label>Modelo de imagen (IA)</label>
+            <div className="imgmode" style={{ flexWrap: "wrap" }}>
+              <button type="button" className={imageModel === "flux" ? "active" : ""} onClick={() => setImageModel("flux")}>
+                Flux
+              </button>
+              <button type="button" className={imageModel === "realista" ? "active" : ""} onClick={() => setImageModel("realista")}>
+                Realista
+              </button>
+              <button type="button" className={imageModel === "rapido" ? "active" : ""} onClick={() => setImageModel("rapido")}>
+                Rápido
+              </button>
+              <button type="button" className={imageModel === "anime" ? "active" : ""} onClick={() => setImageModel("anime")}>
+                Ilustrado
+              </button>
+            </div>
+          </div>
+
+          <div>
             <label>Estilo de transiciones</label>
             <div className="imgmode" style={{ flexWrap: "wrap" }}>
               <button
@@ -178,5 +216,4 @@ export default function Home() {
       </div>
     </main>
   );
-                                                  }
-                  
+    }
