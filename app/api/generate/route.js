@@ -43,48 +43,71 @@ Reglas:
 - No repitas el mismo imagePrompt entre diapositivas.
 - El array "slides" debe tener exactamente ${count} elementos.`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.9,
-          responseMimeType: "application/json",
-        },
-      }),
+  const maxRetries = 3;
+  let lastError;
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.9,
+              responseMimeType: "application/json",
+            },
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        // Si el modelo está sobrecargado (503) o hay rate limit (429), reintenta con backoff
+        if ((res.status === 503 || res.status === 429) && attempt < maxRetries) {
+          lastError = new Error(
+            `La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(
+              0,
+              200
+            )}`
+          );
+          await new Promise((r) => setTimeout(r, attempt * 1500));
+          continue;
+        }
+        throw new Error(
+          `La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(
+            0,
+            200
+          )}`
+        );
+      }
+
+      const data = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) throw new Error("Gemini no devolvió contenido utilizable.");
+
+      const cleaned = text.trim().replace(/^```json\s*|```$/g, "");
+      let outline;
+      try {
+        outline = JSON.parse(cleaned);
+      } catch {
+        throw new Error("No se pudo interpretar el contenido generado por la IA.");
+      }
+
+      if (!Array.isArray(outline.slides) || outline.slides.length === 0) {
+        throw new Error("La IA no generó diapositivas válidas.");
+      }
+
+      return outline;
+    } catch (err) {
+      lastError = err;
+      if (attempt === maxRetries) throw lastError;
     }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(
-      `La IA de contenido (Gemini) respondió con error ${res.status}. ${errText.slice(
-        0,
-        200
-      )}`
-    );
   }
 
-  const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error("Gemini no devolvió contenido utilizable.");
-
-  const cleaned = text.trim().replace(/^```json\s*|```$/g, "");
-  let outline;
-  try {
-    outline = JSON.parse(cleaned);
-  } catch {
-    throw new Error("No se pudo interpretar el contenido generado por la IA.");
-  }
-
-  if (!Array.isArray(outline.slides) || outline.slides.length === 0) {
-    throw new Error("La IA no generó diapositivas válidas.");
-  }
-
-  return outline;
+  throw lastError;
 }
 
 async function fetchAsBase64(url) {
@@ -159,6 +182,13 @@ async function buildPptx(outline, imageMode) {
     });
   }
 
+  // Descarga TODAS las imágenes en paralelo antes de armar las diapositivas
+  const images = await Promise.all(
+    outline.slides.map((s, i) =>
+      getImage(s.imagePrompt || s.title || outline.title, imageMode, i + 1).catch(() => null)
+    )
+  );
+
   for (let i = 0; i < outline.slides.length; i++) {
     const s = outline.slides[i];
     const slide = pres.addSlide();
@@ -197,12 +227,7 @@ async function buildPptx(outline, imageMode) {
       valign: "top",
     });
 
-    let imgData = null;
-    try {
-      imgData = await getImage(s.imagePrompt || s.title || outline.title, imageMode, i + 1);
-    } catch {
-      imgData = null;
-    }
+    const imgData = images[i];
 
     if (imgData) {
       slide.addImage({
@@ -291,4 +316,5 @@ export async function POST(req) {
       { status: 500 }
     );
   }
-}
+        }
+      
