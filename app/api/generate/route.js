@@ -4,18 +4,45 @@ import JSZip from "jszip";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-const PALETTE = {
-  navy: "1B2430",
-  navy2: "24344A",
-  ink: "1A1A1A",
-  paper: "FFFFFF",
-  cream: "F7F3EA",
-  gold: "C9A227",
-  goldLight: "E8D48A",
-  muted: "6B7280",
-};
+const GOLD = "C9A227";
+const GOLD_LIGHT = "E8D48A";
 
-const TRANSITIONS = ["fade", "push", "wipe", "cover"];
+// Tres "temas" de fondo que van rotando para dar variedad visual
+const THEMES = [
+  {
+    bg: "FFFFFF",
+    ink: "1A1A1A",
+    muted: "6B7280",
+    numTint: "F0EDE6",
+    pillBg: "1B2430",
+    pillText: "FFFFFF",
+    accent: GOLD,
+  },
+  {
+    bg: "F7F3EA",
+    ink: "1A1A1A",
+    muted: "6B7280",
+    numTint: "EFE7D2",
+    pillBg: "1B2430",
+    pillText: "FFFFFF",
+    accent: GOLD,
+  },
+  {
+    bg: "1B2430",
+    ink: "FFFFFF",
+    muted: "C7CCD4",
+    numTint: "24344A",
+    pillBg: GOLD,
+    pillText: "1B2430",
+    accent: GOLD_LIGHT,
+  },
+];
+
+const TRANSITIONS = [
+  "fade", "push", "wipe", "cover", "pull", "circle",
+  "dissolve", "newsflash", "wheel", "blinds", "checker",
+  "comb", "plus", "wedge", "strips", "diamond", "split",
+];
 
 async function generateOutline(topic, count) {
   const key = process.env.GEMINI_API_KEY;
@@ -33,22 +60,24 @@ Responde SOLO con un JSON válido, sin texto adicional, con esta forma exacta:
 {
   "title": "Título principal corto y llamativo",
   "subtitle": "Subtítulo de una línea",
-  "coverEntity": "el nombre en inglés de UNA entidad conocida que represente bien el tema general (persona, equipo, país o evento), para usar como foto de fondo de la portada",
+  "coverEntity": "el nombre en inglés de UNA entidad conocida que represente bien el tema general, para la foto de fondo de la portada",
   "slides": [
     {
       "title": "Título de la diapositiva (corto)",
-      "bullets": ["punto 1 breve", "punto 2 breve", "punto 3 breve"],
+      "bullets": [
+        { "lead": "2-4 palabras clave, en negrita, que resuman el punto", "rest": "el resto de la frase, en cursiva, con el detalle o contexto (máximo 10 palabras)" }
+      ],
       "imagePrompt": "descripción visual en inglés, concreta y realista, para generar una imagen fotorrealista relacionada",
-      "imageEntity": "nombre en inglés de UNA entidad conocida principal para esta diapositiva (persona, equipo, selección, estadio o país). Solo el nombre propio, nunca una frase.",
-      "imageEntity2": "nombre en inglés de UNA SEGUNDA entidad conocida distinta y relacionada con esta diapositiva (otro jugador, el equipo rival, el estadio, etc.), para una segunda foto. Solo el nombre propio."
+      "imageEntity": "nombre en inglés de UNA entidad conocida principal para esta diapositiva. Solo el nombre propio.",
+      "imageEntity2": "nombre en inglés de UNA SEGUNDA entidad conocida distinta y relacionada. Solo el nombre propio."
     }
   ]
 }
 
 Reglas:
-- Cada "bullets" debe tener entre 3 y 5 puntos, cada uno de máximo 12 palabras.
+- Cada diapositiva debe tener entre 3 y 5 bullets, cada uno con "lead" (2-4 palabras) y "rest" (hasta 10 palabras).
 - "imagePrompt" siempre en inglés, describiendo una escena o imagen real, no un texto ni un diagrama.
-- "imageEntity" e "imageEntity2" deben ser SOLO nombres propios conocidos, nunca frases descriptivas, y deben ser distintos entre sí.
+- "imageEntity" e "imageEntity2" deben ser SOLO nombres propios conocidos, nunca frases, y distintos entre sí.
 - El array "slides" debe tener exactamente ${count} elementos.`;
 
   const maxRetries = 3;
@@ -141,21 +170,16 @@ async function fetchAsBase64(url, ms, headers = {}) {
   }
 }
 
-// Imagen fotorrealista de alta calidad usando el modelo "flux" de Pollinations
-// (gratis, y mucho mejor que el modelo por defecto "turbo").
 async function aiImage(prompt, seed) {
   const build = (s) =>
     `https://image.pollinations.ai/prompt/${encodeURIComponent(
       prompt
     )}?width=1280&height=960&nologo=true&model=flux&seed=${s}&enhance=true`;
-
   let img = await fetchAsBase64(build(seed), 25000);
   if (!img) img = await fetchAsBase64(build(seed + 1000), 25000);
   return img;
 }
 
-// Foto principal de una entidad conocida vía Wikipedia (más confiable que
-// buscar frases sueltas).
 async function wikipediaPageImage(entity) {
   try {
     const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
@@ -219,8 +243,6 @@ async function commonsSearch(term) {
   }
 }
 
-// Orden de intentos para UNA foto: (1) Wikipedia por entidad, (2) Commons por
-// entidad, (3) generada con IA (flux) si se permite.
 async function getOneImage(entity, aiPrompt, mode, seed) {
   if (entity) {
     const wiki = await wikipediaPageImage(entity);
@@ -232,13 +254,11 @@ async function getOneImage(entity, aiPrompt, mode, seed) {
   return aiImage(aiPrompt, seed);
 }
 
-// Devuelve hasta 2 imágenes reales/generadas distintas para una diapositiva.
 async function getSlideImages(entity1, entity2, aiPrompt, mode, seed) {
   const [imgA, imgB] = await Promise.all([
     getOneImage(entity1, aiPrompt, mode, seed),
     getOneImage(entity2, aiPrompt + ", alternate angle", mode, seed + 500),
   ]);
-  // Evita usar la misma imagen duplicada si ambas cayeron al mismo respaldo de IA
   if (imgA && imgB && imgA === imgB) return [imgA, null];
   return [imgA, imgB];
 }
@@ -256,89 +276,69 @@ async function buildPptx(outline, imageMode) {
   );
 
   const cover = pres.addSlide();
-  cover.background = { color: PALETTE.navy };
+  cover.background = { color: "1B2430" };
 
   if (coverImg) {
     cover.addImage({
-      data: coverImg,
-      x: 0, y: 0, w: 13.33, h: 7.5,
+      data: coverImg, x: 0, y: 0, w: 13.33, h: 7.5,
       sizing: { type: "cover", w: 13.33, h: 7.5 },
     });
-    // Capa oscura para legibilidad del texto
     cover.addShape("rect", {
       x: 0, y: 0, w: 13.33, h: 7.5,
-      fill: { color: PALETTE.navy, transparency: 35 },
-      line: { type: "none" },
+      fill: { color: "1B2430", transparency: 35 }, line: { type: "none" },
     });
     cover.addShape("rect", {
       x: 0, y: 3.7, w: 13.33, h: 3.8,
-      fill: { color: "000000", transparency: 55 },
-      line: { type: "none" },
+      fill: { color: "000000", transparency: 55 }, line: { type: "none" },
     });
   }
 
   cover.addShape("rect", {
-    x: -1, y: 5.6, w: 15.3, h: 0.06, fill: { color: PALETTE.gold }, rotate: -4,
+    x: -1, y: 5.6, w: 15.3, h: 0.06, fill: { color: GOLD }, rotate: -4,
   });
   cover.addShape("rect", {
-    x: -1, y: 5.85, w: 15.3, h: 0.02, fill: { color: PALETTE.goldLight }, rotate: -4,
+    x: -1, y: 5.85, w: 15.3, h: 0.02, fill: { color: GOLD_LIGHT }, rotate: -4,
   });
   cover.addShape("rect", {
-    x: 0.8, y: 1.75, w: 0.9, h: 0.06, fill: { color: PALETTE.gold }, line: { type: "none" },
+    x: 0.8, y: 1.75, w: 0.9, h: 0.06, fill: { color: GOLD }, line: { type: "none" },
   });
 
   cover.addText("PRESENTACIÓN", {
     x: 0.8, y: 2.0, w: 8, h: 0.4,
-    fontFace: "Arial", fontSize: 13, color: PALETTE.gold,
+    fontFace: "Trebuchet MS", fontSize: 13, color: GOLD,
     charSpacing: 3, bold: true,
   });
   cover.addText(outline.title || "Presentación", {
-    x: 0.8,
-    y: 2.4,
-    w: 11.7,
-    h: 1.6,
-    fontFace: "Georgia",
-    fontSize: 42,
-    bold: true,
-    color: PALETTE.paper,
-    align: "left",
+    x: 0.8, y: 2.4, w: 11.7, h: 1.6,
+    fontFace: "Georgia", fontSize: 42, bold: true, color: "FFFFFF", align: "left",
   });
   if (outline.subtitle) {
     cover.addText(outline.subtitle, {
-      x: 0.8,
-      y: 3.9,
-      w: 11.7,
-      h: 0.8,
-      fontFace: "Arial",
-      fontSize: 18,
-      color: "C9C9C9",
-      align: "left",
+      x: 0.8, y: 3.9, w: 11.7, h: 0.8,
+      fontFace: "Cambria", italic: true, fontSize: 18, color: "D8D8D8", align: "left",
     });
   }
 
-  // Imágenes de todas las diapositivas de contenido, en paralelo
   const slideImages = await Promise.all(
     outline.slides.map((s, i) =>
       getSlideImages(
-        s.imageEntity,
-        s.imageEntity2,
+        s.imageEntity, s.imageEntity2,
         s.imagePrompt || s.title || outline.title,
-        imageMode,
-        (i + 1) * 10
+        imageMode, (i + 1) * 10
       )
     )
   );
 
   for (let i = 0; i < outline.slides.length; i++) {
     const s = outline.slides[i];
+    const theme = THEMES[i % THEMES.length];
     const slide = pres.addSlide();
-    slide.background = { color: i % 2 === 0 ? PALETTE.paper : PALETTE.cream };
+    slide.background = { color: theme.bg };
 
     slide.addText(String(i + 1).padStart(2, "0"), {
       x: -0.3, y: -0.6, w: 4, h: 2.2,
-      fontFace: "Georgia", fontSize: 130, bold: true,
-      color: i % 2 === 0 ? "F0EDE6" : "EFE7D2",
-      align: "left",
+      fontFace: "Impact", fontSize: 130, bold: true,
+      color: theme.numTint, align: "left",
     });
 
     const imageOnRight = i % 2 === 0;
@@ -347,49 +347,54 @@ async function buildPptx(outline, imageMode) {
 
     slide.addShape("rect", {
       x: textX - 0.25, y: 0.62, w: 0.06, h: 0.62,
-      fill: { color: PALETTE.gold }, line: { type: "none" },
+      fill: { color: theme.accent }, line: { type: "none" },
     });
 
     slide.addText(s.title || `Diapositiva ${i + 1}`, {
-      x: textX,
-      y: 0.55,
-      w: 5.6,
-      h: 0.9,
-      fontFace: "Georgia",
-      fontSize: 25,
-      bold: true,
-      color: PALETTE.ink,
+      x: textX, y: 0.55, w: 5.6, h: 0.9,
+      fontFace: "Georgia", fontSize: 25, bold: true, color: theme.ink,
     });
 
     slide.addShape("rect", {
       x: textX, y: 1.5, w: 2.0, h: 0.02,
-      fill: { color: PALETTE.gold }, line: { type: "none" },
+      fill: { color: theme.accent }, line: { type: "none" },
     });
 
-    const bullets = (s.bullets || []).map((b) => ({
-      text: b,
-      options: {
-        bullet: { code: "25CF", color: PALETTE.gold },
-        breakLine: true,
-        paraSpaceAfter: 10,
-      },
-    }));
-    if (bullets.length) bullets[bullets.length - 1].options.breakLine = false;
+    // Viñetas con negrita (idea clave) + cursiva (detalle)
+    const bulletRuns = [];
+    const rawBullets = s.bullets || [];
+    rawBullets.forEach((b, bi) => {
+      const isObj = typeof b === "object" && b !== null;
+      const lead = isObj ? b.lead : String(b).split(" ").slice(0, 3).join(" ");
+      const rest = isObj ? b.rest : String(b).split(" ").slice(3).join(" ");
+      bulletRuns.push({
+        text: lead,
+        options: {
+          bullet: { code: "25CF", color: theme.accent },
+          bold: true,
+          color: theme.ink,
+          fontFace: "Calibri",
+          breakLine: false,
+        },
+      });
+      bulletRuns.push({
+        text: rest ? ` ${rest}` : "",
+        options: {
+          italic: true,
+          color: theme.muted,
+          fontFace: "Calibri",
+          breakLine: bi < rawBullets.length - 1,
+          paraSpaceAfter: 10,
+        },
+      });
+    });
 
-    slide.addText(bullets, {
-      x: textX,
-      y: 1.85,
-      w: 5.6,
-      h: 4.6,
-      fontFace: "Arial",
-      fontSize: 15,
-      color: PALETTE.muted,
-      lineSpacingMultiple: 1.35,
-      valign: "top",
+    slide.addText(bulletRuns, {
+      x: textX, y: 1.85, w: 5.6, h: 4.6,
+      fontSize: 15, lineSpacingMultiple: 1.35, valign: "top",
     });
 
     const [mainImg, smallImg] = slideImages[i];
-    const mainCornerX = imageOnRight ? imgX : imgX; // esquina para la miniatura, lado opuesto al texto
     const thumbW = 2.3, thumbH = 1.9;
     const thumbX = imageOnRight ? imgX - 0.15 : imgX + 5.5 - thumbW + 0.15;
     const thumbY = 6.6 - thumbH + 0.55;
@@ -397,67 +402,53 @@ async function buildPptx(outline, imageMode) {
     if (mainImg) {
       slide.addShape("rect", {
         x: imgX - 0.08, y: 0.52, w: 5.66, h: 6.16,
-        fill: { color: PALETTE.navy }, line: { type: "none" },
+        fill: { color: "1B2430" }, line: { type: "none" },
       });
       slide.addImage({
-        data: mainImg,
-        x: imgX,
-        y: 0.6,
-        w: 5.5,
-        h: 6.0,
+        data: mainImg, x: imgX, y: 0.6, w: 5.5, h: 6.0,
         sizing: { type: "cover", w: 5.5, h: 6.0 },
-        shadow: {
-          type: "outer", color: "000000", opacity: 0.4, blur: 14, offset: 5, angle: 90,
-        },
+        shadow: { type: "outer", color: "000000", opacity: 0.4, blur: 14, offset: 5, angle: 90 },
       });
       slide.addShape("rect", {
         x: imgX, y: 0.6, w: 5.5, h: 6.0,
-        fill: { type: "none" }, line: { color: PALETTE.gold, width: 2.5 },
+        fill: { type: "none" }, line: { color: theme.accent, width: 2.5 },
       });
     } else {
       slide.addShape("rect", {
         x: imgX, y: 0.6, w: 5.5, h: 6.0,
-        fill: { color: PALETTE.navy }, line: { color: PALETTE.gold, width: 2 },
+        fill: { color: "1B2430" }, line: { color: theme.accent, width: 2 },
       });
       slide.addText((s.title || outline.title || "?").charAt(0).toUpperCase(), {
         x: imgX, y: 2.6, w: 5.5, h: 2.0,
         fontFace: "Georgia", fontSize: 90, bold: true,
-        color: PALETTE.gold, align: "center", valign: "middle",
+        color: theme.accent, align: "center", valign: "middle",
       });
     }
 
-    // Segunda foto pequeña tipo "collage", superpuesta en una esquina
     if (smallImg) {
       slide.addShape("rect", {
         x: thumbX - 0.06, y: thumbY - 0.06, w: thumbW + 0.12, h: thumbH + 0.12,
-        fill: { color: PALETTE.paper }, line: { type: "none" },
+        fill: { color: theme.bg === "1B2430" ? "1B2430" : "FFFFFF" }, line: { type: "none" },
         shadow: { type: "outer", color: "000000", opacity: 0.45, blur: 10, offset: 3, angle: 90 },
       });
       slide.addImage({
-        data: smallImg,
-        x: thumbX, y: thumbY, w: thumbW, h: thumbH,
+        data: smallImg, x: thumbX, y: thumbY, w: thumbW, h: thumbH,
         sizing: { type: "cover", w: thumbW, h: thumbH },
       });
       slide.addShape("rect", {
         x: thumbX, y: thumbY, w: thumbW, h: thumbH,
-        fill: { type: "none" }, line: { color: PALETTE.gold, width: 2 },
+        fill: { type: "none" }, line: { color: theme.accent, width: 2 },
       });
     }
 
     slide.addShape("roundRect", {
       x: 12.15, y: 6.95, w: 0.75, h: 0.35, rectRadius: 0.18,
-      fill: { color: PALETTE.navy }, line: { type: "none" },
+      fill: { color: theme.pillBg }, line: { type: "none" },
     });
     slide.addText(`${i + 1} / ${outline.slides.length}`, {
-      x: 12.15,
-      y: 6.95,
-      w: 0.75,
-      h: 0.35,
-      fontFace: "Arial",
-      fontSize: 10,
-      color: PALETTE.paper,
-      align: "center",
-      valign: "middle",
+      x: 12.15, y: 6.95, w: 0.75, h: 0.35,
+      fontFace: "Trebuchet MS", fontSize: 10, color: theme.pillText,
+      align: "center", valign: "middle",
     });
   }
 
@@ -475,22 +466,35 @@ async function addTransitions(buffer) {
       return na - nb;
     });
 
+  const tagFor = (kind) => {
+    switch (kind) {
+      case "fade": return `<p:transition spd="med"><p:fade/></p:transition>`;
+      case "push": return `<p:transition spd="med"><p:push dir="l"/></p:transition>`;
+      case "wipe": return `<p:transition spd="med"><p:wipe dir="l"/></p:transition>`;
+      case "cover": return `<p:transition spd="med"><p:cover dir="l"/></p:transition>`;
+      case "pull": return `<p:transition spd="med"><p:pull dir="l"/></p:transition>`;
+      case "circle": return `<p:transition spd="med"><p:circle/></p:transition>`;
+      case "dissolve": return `<p:transition spd="med"><p:dissolve/></p:transition>`;
+      case "newsflash": return `<p:transition spd="med"><p:newsflash/></p:transition>`;
+      case "wheel": return `<p:transition spd="med"><p:wheel spokes="4"/></p:transition>`;
+      case "blinds": return `<p:transition spd="med"><p:blinds dir="horz"/></p:transition>`;
+      case "checker": return `<p:transition spd="med"><p:checker dir="horz"/></p:transition>`;
+      case "comb": return `<p:transition spd="med"><p:comb dir="horz"/></p:transition>`;
+      case "plus": return `<p:transition spd="med"><p:plus/></p:transition>`;
+      case "wedge": return `<p:transition spd="med"><p:wedge/></p:transition>`;
+      case "strips": return `<p:transition spd="med"><p:strips dir="ld"/></p:transition>`;
+      case "diamond": return `<p:transition spd="med"><p:diamond/></p:transition>`;
+      case "split": return `<p:transition spd="med"><p:split orient="horz" dir="out"/></p:transition>`;
+      default: return `<p:transition spd="med"><p:fade/></p:transition>`;
+    }
+  };
+
   for (let idx = 0; idx < slideFiles.length; idx++) {
     const path = slideFiles[idx];
     let xml = await zip.file(path).async("string");
     if (xml.includes("<p:transition")) continue;
 
-    const kind = TRANSITIONS[idx % TRANSITIONS.length];
-    let transitionTag;
-    if (kind === "fade") {
-      transitionTag = `<p:transition spd="med"><p:fade/></p:transition>`;
-    } else if (kind === "push") {
-      transitionTag = `<p:transition spd="med"><p:push dir="l"/></p:transition>`;
-    } else if (kind === "wipe") {
-      transitionTag = `<p:transition spd="med"><p:wipe dir="l"/></p:transition>`;
-    } else {
-      transitionTag = `<p:transition spd="med"><p:cover dir="l"/></p:transition>`;
-    }
+    const transitionTag = tagFor(TRANSITIONS[idx % TRANSITIONS.length]);
 
     if (xml.includes("<p:timing")) {
       xml = xml.replace("<p:timing", `${transitionTag}<p:timing`);
@@ -532,4 +536,5 @@ export async function POST(req) {
       { status: 500 }
     );
   }
-}
+  }
+                            
