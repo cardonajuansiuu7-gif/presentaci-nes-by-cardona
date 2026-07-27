@@ -33,12 +33,14 @@ Responde SOLO con un JSON válido, sin texto adicional, con esta forma exacta:
 {
   "title": "Título principal corto y llamativo",
   "subtitle": "Subtítulo de una línea",
+  "coverEntity": "el nombre en inglés de UNA entidad conocida que represente bien el tema general (persona, equipo, país o evento), para usar como foto de fondo de la portada",
   "slides": [
     {
       "title": "Título de la diapositiva (corto)",
       "bullets": ["punto 1 breve", "punto 2 breve", "punto 3 breve"],
       "imagePrompt": "descripción visual en inglés, concreta y realista, para generar una imagen fotorrealista relacionada",
-      "imageEntity": "el nombre de UNA sola entidad conocida en inglés relacionada con esta diapositiva: una persona, un equipo, una selección, un estadio o un país. NO una frase ni una oración, solo el nombre propio (ej: 'Lionel Messi', 'Argentina national football team', 'Lusail Stadium')"
+      "imageEntity": "nombre en inglés de UNA entidad conocida principal para esta diapositiva (persona, equipo, selección, estadio o país). Solo el nombre propio, nunca una frase.",
+      "imageEntity2": "nombre en inglés de UNA SEGUNDA entidad conocida distinta y relacionada con esta diapositiva (otro jugador, el equipo rival, el estadio, etc.), para una segunda foto. Solo el nombre propio."
     }
   ]
 }
@@ -46,8 +48,7 @@ Responde SOLO con un JSON válido, sin texto adicional, con esta forma exacta:
 Reglas:
 - Cada "bullets" debe tener entre 3 y 5 puntos, cada uno de máximo 12 palabras.
 - "imagePrompt" siempre en inglés, describiendo una escena o imagen real, no un texto ni un diagrama.
-- "imageEntity" debe ser SOLO un nombre propio conocido, nunca una frase descriptiva.
-- No repitas el mismo imagePrompt ni la misma imageEntity entre diapositivas si es posible.
+- "imageEntity" e "imageEntity2" deben ser SOLO nombres propios conocidos, nunca frases descriptivas, y deben ser distintos entre sí.
 - El array "slides" debe tener exactamente ${count} elementos.`;
 
   const maxRetries = 3;
@@ -141,7 +142,7 @@ async function fetchAsBase64(url, ms, headers = {}) {
 }
 
 // Imagen fotorrealista de alta calidad usando el modelo "flux" de Pollinations
-// (mucho mejor que el modelo por defecto "turbo").
+// (gratis, y mucho mejor que el modelo por defecto "turbo").
 async function aiImage(prompt, seed) {
   const build = (s) =>
     `https://image.pollinations.ai/prompt/${encodeURIComponent(
@@ -153,8 +154,8 @@ async function aiImage(prompt, seed) {
   return img;
 }
 
-// Busca la foto principal de una entidad conocida usando la API de Wikipedia
-// (más confiable que buscar frases sueltas en Commons).
+// Foto principal de una entidad conocida vía Wikipedia (más confiable que
+// buscar frases sueltas).
 async function wikipediaPageImage(entity) {
   try {
     const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
@@ -218,9 +219,9 @@ async function commonsSearch(term) {
   }
 }
 
-// Orden de intentos: (1) foto real de la entidad en Wikipedia, (2) foto real
-// por búsqueda libre en Commons, (3) imagen generada con IA de alta calidad.
-async function getImage(entity, aiPrompt, mode, seed) {
+// Orden de intentos para UNA foto: (1) Wikipedia por entidad, (2) Commons por
+// entidad, (3) generada con IA (flux) si se permite.
+async function getOneImage(entity, aiPrompt, mode, seed) {
   if (entity) {
     const wiki = await wikipediaPageImage(entity);
     if (wiki) return wiki;
@@ -231,25 +232,56 @@ async function getImage(entity, aiPrompt, mode, seed) {
   return aiImage(aiPrompt, seed);
 }
 
+// Devuelve hasta 2 imágenes reales/generadas distintas para una diapositiva.
+async function getSlideImages(entity1, entity2, aiPrompt, mode, seed) {
+  const [imgA, imgB] = await Promise.all([
+    getOneImage(entity1, aiPrompt, mode, seed),
+    getOneImage(entity2, aiPrompt + ", alternate angle", mode, seed + 500),
+  ]);
+  // Evita usar la misma imagen duplicada si ambas cayeron al mismo respaldo de IA
+  if (imgA && imgB && imgA === imgB) return [imgA, null];
+  return [imgA, imgB];
+}
+
 async function buildPptx(outline, imageMode) {
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
 
   // ---------- PORTADA ----------
+  const coverImg = await getOneImage(
+    outline.coverEntity,
+    `${outline.title}, cinematic photo`,
+    imageMode,
+    1
+  );
+
   const cover = pres.addSlide();
   cover.background = { color: PALETTE.navy };
+
+  if (coverImg) {
+    cover.addImage({
+      data: coverImg,
+      x: 0, y: 0, w: 13.33, h: 7.5,
+      sizing: { type: "cover", w: 13.33, h: 7.5 },
+    });
+    // Capa oscura para legibilidad del texto
+    cover.addShape("rect", {
+      x: 0, y: 0, w: 13.33, h: 7.5,
+      fill: { color: PALETTE.navy, transparency: 35 },
+      line: { type: "none" },
+    });
+    cover.addShape("rect", {
+      x: 0, y: 3.7, w: 13.33, h: 3.8,
+      fill: { color: "000000", transparency: 55 },
+      line: { type: "none" },
+    });
+  }
 
   cover.addShape("rect", {
     x: -1, y: 5.6, w: 15.3, h: 0.06, fill: { color: PALETTE.gold }, rotate: -4,
   });
   cover.addShape("rect", {
     x: -1, y: 5.85, w: 15.3, h: 0.02, fill: { color: PALETTE.goldLight }, rotate: -4,
-  });
-  cover.addShape("ellipse", {
-    x: 11.6, y: -1.2, w: 3.2, h: 3.2, fill: { color: PALETTE.navy2 }, line: { type: "none" },
-  });
-  cover.addShape("ellipse", {
-    x: -1.4, y: 6.2, w: 2.6, h: 2.6, fill: { color: PALETTE.navy2 }, line: { type: "none" },
   });
   cover.addShape("rect", {
     x: 0.8, y: 1.75, w: 0.9, h: 0.06, fill: { color: PALETTE.gold }, line: { type: "none" },
@@ -284,9 +316,16 @@ async function buildPptx(outline, imageMode) {
     });
   }
 
-  const images = await Promise.all(
+  // Imágenes de todas las diapositivas de contenido, en paralelo
+  const slideImages = await Promise.all(
     outline.slides.map((s, i) =>
-      getImage(s.imageEntity, s.imagePrompt || s.title || outline.title, imageMode, i + 1)
+      getSlideImages(
+        s.imageEntity,
+        s.imageEntity2,
+        s.imagePrompt || s.title || outline.title,
+        imageMode,
+        (i + 1) * 10
+      )
     )
   );
 
@@ -295,7 +334,6 @@ async function buildPptx(outline, imageMode) {
     const slide = pres.addSlide();
     slide.background = { color: i % 2 === 0 ? PALETTE.paper : PALETTE.cream };
 
-    // Número grande decorativo de fondo
     slide.addText(String(i + 1).padStart(2, "0"), {
       x: -0.3, y: -0.6, w: 4, h: 2.2,
       fontFace: "Georgia", fontSize: 130, bold: true,
@@ -350,45 +388,31 @@ async function buildPptx(outline, imageMode) {
       valign: "top",
     });
 
-    const imgData = images[i];
+    const [mainImg, smallImg] = slideImages[i];
+    const mainCornerX = imageOnRight ? imgX : imgX; // esquina para la miniatura, lado opuesto al texto
+    const thumbW = 2.3, thumbH = 1.9;
+    const thumbX = imageOnRight ? imgX - 0.15 : imgX + 5.5 - thumbW + 0.15;
+    const thumbY = 6.6 - thumbH + 0.55;
 
-    if (imgData) {
+    if (mainImg) {
       slide.addShape("rect", {
         x: imgX - 0.08, y: 0.52, w: 5.66, h: 6.16,
         fill: { color: PALETTE.navy }, line: { type: "none" },
       });
       slide.addImage({
-        data: imgData,
+        data: mainImg,
         x: imgX,
         y: 0.6,
         w: 5.5,
         h: 6.0,
         sizing: { type: "cover", w: 5.5, h: 6.0 },
         shadow: {
-          type: "outer",
-          color: "000000",
-          opacity: 0.4,
-          blur: 14,
-          offset: 5,
-          angle: 90,
+          type: "outer", color: "000000", opacity: 0.4, blur: 14, offset: 5, angle: 90,
         },
       });
       slide.addShape("rect", {
         x: imgX, y: 0.6, w: 5.5, h: 6.0,
-        fill: { type: "none" },
-        line: { color: PALETTE.gold, width: 2.5 },
-      });
-      const cs = 0.35;
-      [
-        [imgX - 0.08, 0.52],
-        [imgX + 5.66 - cs, 0.52],
-        [imgX - 0.08, 0.52 + 6.16 - cs],
-        [imgX + 5.66 - cs, 0.52 + 6.16 - cs],
-      ].forEach(([cx, cy]) => {
-        slide.addShape("rect", {
-          x: cx, y: cy, w: cs, h: 0.05,
-          fill: { color: PALETTE.gold }, line: { type: "none" },
-        });
+        fill: { type: "none" }, line: { color: PALETTE.gold, width: 2.5 },
       });
     } else {
       slide.addShape("rect", {
@@ -399,6 +423,24 @@ async function buildPptx(outline, imageMode) {
         x: imgX, y: 2.6, w: 5.5, h: 2.0,
         fontFace: "Georgia", fontSize: 90, bold: true,
         color: PALETTE.gold, align: "center", valign: "middle",
+      });
+    }
+
+    // Segunda foto pequeña tipo "collage", superpuesta en una esquina
+    if (smallImg) {
+      slide.addShape("rect", {
+        x: thumbX - 0.06, y: thumbY - 0.06, w: thumbW + 0.12, h: thumbH + 0.12,
+        fill: { color: PALETTE.paper }, line: { type: "none" },
+        shadow: { type: "outer", color: "000000", opacity: 0.45, blur: 10, offset: 3, angle: 90 },
+      });
+      slide.addImage({
+        data: smallImg,
+        x: thumbX, y: thumbY, w: thumbW, h: thumbH,
+        sizing: { type: "cover", w: thumbW, h: thumbH },
+      });
+      slide.addShape("rect", {
+        x: thumbX, y: thumbY, w: thumbW, h: thumbH,
+        fill: { type: "none" }, line: { color: PALETTE.gold, width: 2 },
       });
     }
 
@@ -423,8 +465,6 @@ async function buildPptx(outline, imageMode) {
   return buffer;
 }
 
-// Aplica transiciones variadas (no solo fade) para que se sienta más dinámico
-// al pasar las diapositivas en modo presentación.
 async function addTransitions(buffer) {
   const zip = await JSZip.loadAsync(buffer);
   const slideFiles = Object.keys(zip.files)
@@ -492,5 +532,4 @@ export async function POST(req) {
       { status: 500 }
     );
   }
-          }
-    
+}
