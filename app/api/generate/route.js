@@ -496,4 +496,17 @@ export async function POST(req) {
 
     const outline = await generateOutline(topic.trim(), n);
     const rawBuffer = await buildPptx(outline, mode);
-    const finalBuffer = await addTransit
+    const finalBuffer = await addTransitions(rawBuffer, style);
+
+    return new Response(finalBuffer, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "Content-Disposition": `attachment; filename="presentacion.pptx"`,
+      },
+    });
+  } catch (err) {
+    console.error(err);
+    return Response.json({ error: err?.message || "Error generando la presentación." }, { status: 500 });
+  }
+}
